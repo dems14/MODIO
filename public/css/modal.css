@@ -1,0 +1,230 @@
+/* Modal Dialog */
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.82);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    overflow-y: auto;
+    z-index: 1000;
+    padding: 16px 12px 40vh 12px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease;
+    touch-action: pan-y;
+}
+
+.modal-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.modal-box {
+    background: var(--panel-bg);
+    border: 1px solid #3f3f46;
+    border-radius: 14px;
+    width: 100%;
+    max-width: 420px;
+    padding: 18px;
+    margin-top: min(6vh, 36px);
+    box-shadow: 0 20px 45px rgba(0, 0, 0, 0.8);
+    transform: translateY(10px);
+    transition: transform 0.16s ease;
+    touch-action: auto;
+}
+
+.modal-backdrop.open .modal-box {
+    transform: translateY(0);
+}
+
+.modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+}
+
+.modal-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-main);
+}
+
+.modal-message {
+    margin: 0 0 16px 0;
+    font-size: 0.9rem;
+    line-height: 1.45;
+    color: var(--text-dim);
+}
+
+.modal-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-bottom: 16px;
+}
+
+.modal-field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.modal-field-group label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.input-with-clear {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.modal-input {
+    background: var(--bg-dark);
+    border: 1px solid #3f3f46;
+    color: var(--text-main);
+    border-radius: 8px;
+    padding: 10px 38px 10px 12px;
+    font-size: 1rem;
+    outline: none;
+    width: 100%;
+    user-select: text;
+    -webkit-user-select: text;
+    touch-action: auto;
+}
+
+.modal-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.2);
+}
+
+.clear-input-btn {
+    position: absolute;
+    right: 6px;
+    background: #27272a;
+    border: none;
+    color: var(--text-dim);
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: auto;
+}
+
+.preset-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+}
+
+.chip-btn {
+    background: #27272a;
+    border: 1px solid #3f3f46;
+    color: #d4d4d8;
+    padding: 5px 9px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    touch-action: auto;
+}
+
+.chip-btn:active {
+    background: var(--accent);
+    color: #000;
+}
+
+.stepper-row {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr) 1.3fr repeat(2, 1fr);
+    gap: 6px;
+    align-items: center;
+}
+
+.step-btn {
+    background: #27272a;
+    border: 1px solid #3f3f46;
+    color: var(--text-main);
+    height: 42px;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 700;
+    padding: 0;
+    touch-action: auto;
+}
+
+.step-btn:active {
+    background: var(--accent);
+    color: #000;
+    border-color: var(--accent);
+}
+
+.stepper-input {
+    text-align: center;
+    padding: 8px 4px;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--accent);
+    height: 42px;
+}
+
+.note-preview-badge {
+    font-size: 0.75rem;
+    color: var(--accent);
+    font-weight: 600;
+    margin-left: 6px;
+}
+
+.modal-error {
+    display: none;
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid #ef4444;
+    color: #fca5a5;
+    font-size: 0.82rem;
+    padding: 8px 10px;
+    border-radius: 6px;
+    margin-bottom: 14px;
+}
+
+.modal-error.visible {
+    display: block;
+}
+
+.modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.btn-modal {
+    padding: 10px 18px;
+    font-size: 0.9rem;
+    font-weight: 700;
+    border-radius: 8px;
+    touch-action: auto;
+}
+
+.btn-primary {
+    background: var(--accent);
+    color: #09090b;
+    border-color: var(--accent);
+}
+
+.btn-danger {
+    background: #ef4444;
+    color: #fff;
+    border-color: #ef4444;
+}
