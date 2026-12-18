@@ -21,15 +21,35 @@
     min-height: 340px;
 }
 
+.control-panel,
+.switches-panel {
+    background: var(--panel-bg);
+    padding: 8px;
+    border-radius: 8px;
+    border: 1px solid #2e2e36;
+}
+
+.control-panel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.knobs-panel {
+    flex: 0 0 auto;
+}
+
+.faders-panel {
+    flex: 1 1 0;
+    min-height: 220px;
+}
+
 /* Knobs */
 .knobs-row {
     display: grid;
     grid-template-columns: repeat(8, minmax(48px, 1fr));
     gap: 6px;
-    background: var(--panel-bg);
     padding: 10px 4px;
-    border-radius: 8px;
-    border: 1px solid #2e2e36;
     overflow-x: auto;
     touch-action: none;
     scrollbar-width: thin;
@@ -82,12 +102,9 @@
     display: grid;
     grid-template-columns: repeat(8, minmax(48px, 1fr));
     gap: 8px;
-    background: var(--panel-bg);
     padding: 10px 8px 12px 8px;
-    border-radius: 8px;
-    border: 1px solid #2e2e36;
     flex: 1;
-    min-height: 220px;
+    min-height: 0;
     overflow-x: auto;
     overflow-y: hidden;
     touch-action: none;
@@ -158,6 +175,80 @@
     box-shadow: 0 2px 5px rgba(0, 0, 0, 0.6);
     pointer-events: none;
     transform: translateY(50%);
+}
+
+.controls-heading {
+    margin: 0 0 6px;
+    color: var(--text-dim);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+/* Toggle Switches */
+.switches-panel {
+    flex: 0 0 auto;
+}
+
+.switches-row {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(48px, 1fr));
+    gap: 8px;
+    overflow-x: auto;
+    touch-action: none;
+    scrollbar-width: thin;
+    scrollbar-color: #52525b var(--bg-dark);
+}
+
+.switch-unit {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.switch-btn {
+    width: 48px;
+    height: 48px;
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px;
+    border-radius: 6px;
+    background: #27272a;
+    color: var(--text-dim);
+    touch-action: manipulation;
+}
+
+.switch-btn.active {
+    background: rgba(0, 229, 255, 0.18);
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: 0 0 10px rgba(0, 229, 255, 0.25);
+}
+
+.switch-led {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: #52525b;
+}
+
+.switch-btn.active .switch-led {
+    background: var(--accent);
+    box-shadow: 0 0 7px rgba(0, 229, 255, 0.8);
+}
+
+.switch-state {
+    font-size: 0.62rem;
+    font-weight: 700;
+    line-height: 1;
 }
 
 /* Marquee Auto-Scroll for Long Control Names */

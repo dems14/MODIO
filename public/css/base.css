@@ -163,6 +163,7 @@ button.edit-active {
 
 body.edit-mode .knob-unit,
 body.edit-mode .fader-unit,
+body.edit-mode .switch-unit,
 body.edit-mode .pad {
     outline: 1px dashed var(--accent-edit);
     outline-offset: -2px;
@@ -221,6 +222,46 @@ body.single-tab-mode .workspace {
     grid-template-columns: 1fr;
     min-height: 0;
     overflow: hidden;
+}
+
+@media (max-width: 820px) {
+    body.single-tab-mode.controls-tab-mode {
+        height: auto;
+        max-height: none;
+        min-height: 100dvh;
+        overflow-y: scroll;
+        scrollbar-width: thin;
+        scrollbar-color: #52525b var(--bg-dark);
+    }
+
+    body.single-tab-mode.controls-tab-mode::-webkit-scrollbar {
+        width: 8px;
+    }
+
+    body.single-tab-mode.controls-tab-mode::-webkit-scrollbar-track {
+        background: var(--bg-dark);
+    }
+
+    body.single-tab-mode.controls-tab-mode::-webkit-scrollbar-thumb {
+        background: #52525b;
+        border: 2px solid var(--bg-dark);
+        border-radius: 4px;
+    }
+
+    body.single-tab-mode.controls-tab-mode .workspace {
+        flex: 0 0 auto;
+        min-height: 0;
+        overflow: visible;
+    }
+
+    body.single-tab-mode.controls-tab-mode .left-section {
+        height: auto;
+        min-height: 0;
+    }
+
+    body.single-tab-mode.controls-tab-mode .faders-panel {
+        min-height: 260px;
+    }
 }
 
 body.single-tab-mode .left-section {

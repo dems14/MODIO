@@ -65,6 +65,7 @@ export class MidiClientController {
         this.surfaceView.renderSurface(this.model, {
             bindKnobEvents: (i, refs) => this.#bindKnobEvents(i, refs),
             bindFaderEvents: (i, refs) => this.#bindFaderEvents(i, refs),
+            bindSwitchEvents: (i, refs) => this.#bindSwitchEvents(i, refs),
             bindPadEvents: (i, refs) => this.#bindPadEvents(i, refs),
         });
 
@@ -114,6 +115,7 @@ export class MidiClientController {
                 this.surfaceView.renderSurface(this.model, {
                     bindKnobEvents: (i, refs) => this.#bindKnobEvents(i, refs),
                     bindFaderEvents: (i, refs) => this.#bindFaderEvents(i, refs),
+                    bindSwitchEvents: (i, refs) => this.#bindSwitchEvents(i, refs),
                     bindPadEvents: (i, refs) => this.#bindPadEvents(i, refs),
                 });
                 this.surfaceView.setActiveTab(this.model.activeTab);
@@ -297,6 +299,14 @@ export class MidiClientController {
                 this.surfaceView.updateFaderValue(idx, msg.value);
             }
         });
+
+        this.model.map.switches.forEach((cc, idx) => {
+            if (cc === msg.cc) {
+                const isOn = msg.value >= 64;
+                this.model.switchValues[idx] = isOn;
+                this.surfaceView.updateSwitchValue(idx, isOn);
+            }
+        });
     }
 
     #bindKnobEvents(index, { unit }) {
@@ -388,6 +398,34 @@ export class MidiClientController {
         };
         track.addEventListener('pointerup', release);
         track.addEventListener('pointercancel', release);
+    }
+
+    #bindSwitchEvents(index, { unit, btn }) {
+        unit.addEventListener('click', async () => {
+            if (!this.model.isEditMode) return;
+            const res = await this.modalView.openEdit({
+                title: `Edit Switch ${index + 1}`,
+                currentName: this.model.map.switchNames[index],
+                currentMidi: this.model.map.switches[index],
+                controlType: 'switch',
+            });
+            if (res) {
+                this.model.updateControlConfig('switch', index, res.name, res.midi);
+                this.surfaceView.updateSwitchMeta(index, res.name, res.midi);
+            }
+        });
+
+        btn.addEventListener('click', () => {
+            if (this.model.isEditMode) return;
+            const isOn = !this.model.switchValues[index];
+            this.model.switchValues[index] = isOn;
+            this.surfaceView.updateSwitchValue(index, isOn);
+            this.transport.send({
+                type: 'cc',
+                cc: this.model.map.switches[index],
+                value: isOn ? 127 : 0,
+            });
+        });
     }
 
     #bindPadEvents(index, { pad }) {

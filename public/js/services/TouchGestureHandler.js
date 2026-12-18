@@ -26,7 +26,7 @@ export class TouchGestureHandler {
                     this.lastMidY = mid.y;
 
                     const targetEl = e.target instanceof Element ? e.target : null;
-                    this.horizontalTarget = targetEl?.closest('.faders-row, .knobs-row, .chord-cards-strip') || null;
+                    this.horizontalTarget = targetEl?.closest('.faders-row, .knobs-row, .switches-row, .chord-cards-strip') || null;
                     this.verticalTarget = targetEl?.closest('.pentagram-strip, .chord-cards-strip') || null;
                 }
             },

@@ -168,8 +168,18 @@
 
 <main class="workspace" id="mainWorkspace">
     <section class="left-section" id="controlsSection">
-        <div class="knobs-row" id="knobsContainer"></div>
-        <div class="faders-row" id="fadersContainer"></div>
+        <section class="control-panel knobs-panel" aria-label="Knobs">
+            <h2 class="controls-heading">Knobs</h2>
+            <div class="knobs-row" id="knobsContainer"></div>
+        </section>
+        <section class="control-panel faders-panel" aria-label="Faders">
+            <h2 class="controls-heading">Faders</h2>
+            <div class="faders-row" id="fadersContainer"></div>
+        </section>
+        <section class="switches-panel" aria-label="Toggle switches">
+            <h2 class="controls-heading">Switches</h2>
+            <div class="switches-row" id="switchesContainer"></div>
+        </section>
     </section>
     <section class="pads-grid" id="padsContainer"></section>
 </main>

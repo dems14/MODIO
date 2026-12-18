@@ -50,6 +50,7 @@ export class ControlSurfaceView {
 
         const isSingleTab = tabName !== 'all';
         document.body.classList.toggle('single-tab-mode', isSingleTab);
+        document.body.classList.toggle('controls-tab-mode', tabName === 'controls');
 
         const showChords = tabName === 'all' || tabName === 'chords';
         const showControls = tabName === 'all' || tabName === 'controls';
