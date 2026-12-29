@@ -82,6 +82,31 @@
     letter-spacing: 0.05em;
 }
 
+.modal-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.midi-learn-btn {
+    background: #27272a;
+    border: 1px solid #3f3f46;
+    color: var(--text-main);
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    touch-action: auto;
+}
+
+.midi-learn-btn.learning {
+    background: rgba(0, 229, 255, 0.2);
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: 0 0 10px rgba(0, 229, 255, 0.35);
+}
+
 .input-with-clear {
     position: relative;
     display: flex;

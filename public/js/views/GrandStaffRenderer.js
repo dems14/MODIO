@@ -44,11 +44,10 @@ export class GrandStaffRenderer {
             const barEndX = xStart + barWidth;
             const isPlaying = idx === activeIndex;
 
-            if (isPlaying) {
-                parts.push(
-                    `<rect x="${xStart + 2}" y="${rowY + 18}" width="${barWidth - 4}" height="126" rx="6" fill="rgba(0, 229, 255, 0.14)" stroke="#00e5ff" stroke-width="1.2" />`
-                );
-            }
+            parts.push(
+                `<g class="pentagram-measure${isPlaying ? ' is-playing' : ''}" data-step="${idx}">`,
+                `<rect class="pentagram-playhead" x="${xStart + 2}" y="${rowY + 18}" width="${barWidth - 4}" height="126" rx="6" />`
+            );
 
             if (chord.section && chord.section !== lastSectionPrinted) {
                 lastSectionPrinted = chord.section;
@@ -83,34 +82,32 @@ export class GrandStaffRenderer {
             const safeLabel = GrandStaffRenderer.#escapeText(rawLabel);
 
             parts.push(
-                `<text x="${xCenter}" y="${rowY + 23}" text-anchor="middle" fill="${isPlaying ? '#00e5ff' : '#e4e4e7'}" font-size="10.5" font-weight="700">${safeLabel}</text>`
+                `<text class="pentagram-label" x="${xCenter}" y="${rowY + 23}" text-anchor="middle" font-size="10.5" font-weight="700">${safeLabel}</text>`
             );
 
-            if (!chord.valid || chord.isRest) return;
+            if (chord.valid && !chord.isRest) {
+                if (chord.articulation === 'glissando' && chord.notes.length >= 2) {
+                    parts.push(
+                        GrandStaffRenderer.#renderGlissando({ chord, xStart, xCenter, barEndX, barWidth, rowY })
+                    );
+                } else if (Array.isArray(chord.writtenEvents) && chord.writtenEvents.length > 0) {
+                    parts.push(
+                        GrandStaffRenderer.#renderWrittenEvents({ chord, xStart, barWidth, rowY })
+                    );
+                } else {
+                    if (chord.articulation === 'arp_up' || chord.articulation === 'arp_down') {
+                        parts.push(
+                            GrandStaffRenderer.#renderArpeggioWave({ chord, xCenter, rowY })
+                        );
+                    }
 
-            if (chord.articulation === 'glissando' && chord.notes.length >= 2) {
-                parts.push(
-                    GrandStaffRenderer.#renderGlissando({ chord, xStart, xCenter, barEndX, barWidth, rowY, isPlaying })
-                );
-                return;
+                    parts.push(
+                        GrandStaffRenderer.#renderChordStack({ chord, xCenter, rowY })
+                    );
+                }
             }
 
-            if (Array.isArray(chord.writtenEvents) && chord.writtenEvents.length > 0) {
-                parts.push(
-                    GrandStaffRenderer.#renderWrittenEvents({ chord, xStart, barWidth, rowY, isPlaying })
-                );
-                return;
-            }
-
-            if (chord.articulation === 'arp_up' || chord.articulation === 'arp_down') {
-                parts.push(
-                    GrandStaffRenderer.#renderArpeggioWave({ chord, xCenter, rowY })
-                );
-            }
-
-            parts.push(
-                GrandStaffRenderer.#renderChordStack({ chord, xCenter, rowY, isPlaying })
-            );
+            parts.push('</g>');
         });
 
         parts.push('</svg>');
@@ -181,14 +178,13 @@ export class GrandStaffRenderer {
         return svg.join('');
     }
 
-    static #renderGlissando({ chord, xStart, xCenter, barEndX, barWidth, rowY, isPlaying }) {
+    static #renderGlissando({ chord, xStart, xCenter, barEndX, barWidth, rowY }) {
         const startPos = GrandStaffRenderer.#midiToStaffPos(chord.notes[0]);
         const endPos = GrandStaffRenderer.#midiToStaffPos(chord.notes[chord.notes.length - 1]);
         const y1 = rowY + GrandStaffRenderer.#stepToLocalY(startPos.diatonicStep);
         const y2 = rowY + GrandStaffRenderer.#stepToLocalY(endPos.diatonicStep);
         const x1 = xStart + Math.min(18, barWidth * 0.2);
         const x2 = barEndX - Math.min(18, barWidth * 0.2);
-        const fill = isPlaying ? '#00e5ff' : '#e4e4e7';
 
         const svg = [
             GrandStaffRenderer.#renderLedgerLines(startPos.diatonicStep, x1, rowY),
@@ -203,19 +199,18 @@ export class GrandStaffRenderer {
         }
 
         svg.push(
-            `<ellipse cx="${x1}" cy="${y1}" rx="4.6" ry="3.4" transform="rotate(-18 ${x1} ${y1})" fill="${fill}" />`,
+            `<ellipse class="pentagram-note-fill" cx="${x1}" cy="${y1}" rx="4.6" ry="3.4" transform="rotate(-18 ${x1} ${y1})" />`,
             `<line x1="${x1 + 5}" y1="${y1}" x2="${x2 - 5}" y2="${y2}" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="3,2" />`,
             `<text x="${xCenter}" y="${(y1 + y2) / 2 - 4}" text-anchor="middle" fill="#fbbf24" font-size="8.5" font-style="italic">gliss.</text>`,
-            `<ellipse cx="${x2}" cy="${y2}" rx="4.6" ry="3.4" transform="rotate(-18 ${x2} ${y2})" fill="${fill}" />`
+            `<ellipse class="pentagram-note-fill" cx="${x2}" cy="${y2}" rx="4.6" ry="3.4" transform="rotate(-18 ${x2} ${y2})" />`
         );
 
         return svg.join('');
     }
 
-    static #renderWrittenEvents({ chord, xStart, barWidth, rowY, isPlaying }) {
+    static #renderWrittenEvents({ chord, xStart, barWidth, rowY }) {
         const innerPad = 12;
         const drawableSpan = Math.max(24, barWidth - innerPad * 2);
-        const noteColor = isPlaying ? '#00e5ff' : '#e4e4e7';
         const seenKeys = new Set();
         const svg = [];
 
@@ -240,13 +235,13 @@ export class GrandStaffRenderer {
                 const stemX = stemUp ? noteX + 3.8 : noteX - 3.8;
                 const stemY2 = stemUp ? y - 18 : y + 18;
                 svg.push(
-                    `<line x1="${stemX}" y1="${y}" x2="${stemX}" y2="${stemY2}" stroke="${noteColor}" stroke-width="1" opacity="0.85" />`
+                    `<line class="pentagram-stem" x1="${stemX}" y1="${y}" x2="${stemX}" y2="${stemY2}" stroke-width="1" opacity="0.85" />`
                 );
             }
 
             const isHollow = wn.durationFraction >= 0.45;
             svg.push(
-                `<ellipse cx="${noteX}" cy="${y}" rx="4.3" ry="3.1" transform="rotate(-18 ${noteX} ${y})" fill="${isHollow ? '#141418' : noteColor}" stroke="${noteColor}" stroke-width="1.3" />`
+                `<ellipse class="${isHollow ? 'pentagram-note-hollow' : 'pentagram-note-fill'}" cx="${noteX}" cy="${y}" rx="4.3" ry="3.1" transform="rotate(-18 ${noteX} ${y})" stroke-width="1.3" />`
             );
 
             if (wn.isStaccato) {
@@ -282,8 +277,7 @@ export class GrandStaffRenderer {
         ].join('');
     }
 
-    static #renderChordStack({ chord, xCenter, rowY, isPlaying }) {
-        const fill = isPlaying ? '#00e5ff' : '#e4e4e7';
+    static #renderChordStack({ chord, xCenter, rowY }) {
         const svg = [];
 
         chord.notes.forEach((midi, nIdx) => {
@@ -298,7 +292,7 @@ export class GrandStaffRenderer {
             }
 
             svg.push(
-                `<ellipse cx="${noteX}" cy="${y}" rx="4.8" ry="3.5" transform="rotate(-18 ${noteX} ${y})" fill="${fill}" />`
+                `<ellipse class="pentagram-note-fill" cx="${noteX}" cy="${y}" rx="4.8" ry="3.5" transform="rotate(-18 ${noteX} ${y})" />`
             );
         });
 

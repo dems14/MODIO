@@ -1,8 +1,17 @@
 export class MidiTransportService {
-    constructor({ onStatusChange, onMessage, getChannel, reconnectDelayMs = 1500 } = {}) {
+    constructor({
+        onStatusChange,
+        onMessage,
+        onAuthRequired,
+        getChannel,
+        getPin,
+        reconnectDelayMs = 1500,
+    } = {}) {
         this.onStatusChange = onStatusChange;
         this.onMessage = onMessage;
+        this.onAuthRequired = onAuthRequired;
         this.getChannel = getChannel || (() => 0);
+        this.getPin = getPin || (() => '');
         this.reconnectDelayMs = reconnectDelayMs;
 
         this.ws = null;
@@ -19,14 +28,21 @@ export class MidiTransportService {
         this.#clearReconnectTimer();
 
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const url = `${protocol}//${window.location.host}`;
+        const pin = String(this.getPin?.() || '').trim();
+        const query = pin ? `?pin=${encodeURIComponent(pin)}` : '';
+        const url = `${protocol}//${window.location.host}${query}`;
         this.ws = new WebSocket(url);
 
         this.ws.onopen = () => {
             this.onStatusChange?.(true, 'Connected');
         };
 
-        this.ws.onclose = () => {
+        this.ws.onclose = (event) => {
+            if (event?.code === 4001) {
+                this.onStatusChange?.(false, 'PIN Required');
+                this.onAuthRequired?.();
+                return;
+            }
             this.onStatusChange?.(false, this.shouldReconnect ? 'Reconnecting...' : 'Disconnected');
             if (this.shouldReconnect) {
                 this.#scheduleReconnect();

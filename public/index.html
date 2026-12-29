@@ -3,7 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#121214">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>MODIO — Music Over Digital I/O</title>
+    <link rel="manifest" href="./manifest.json">
     <link
         rel="icon"
         type="image/svg+xml"
@@ -50,6 +54,19 @@
     </div>
 
     <div class="controls-top">
+        <div class="bank-controls">
+            <select id="bankSelect" title="Active Controller Preset Bank"></select>
+            <button type="button" id="saveBankBtn" title="Save current mapping as a new bank">+Bank</button>
+            <button type="button" id="deleteBankBtn" title="Delete current bank">✕</button>
+            <button type="button" id="exportBanksBtn" title="Export controller banks to JSON">⇩</button>
+            <label for="importBanksInput" class="header-file-btn" title="Import controller banks from JSON">
+                ⇧
+                <input type="file" id="importBanksInput" accept=".json" hidden>
+            </label>
+        </div>
+        <button type="button" id="midiPortsBtn" title="Select MIDI Out / In Ports">MIDI Ports</button>
+        <button type="button" id="previewSynthBtn" title="Built-in WebAudio electric piano preview (no DAW required)">🔊 Synth: OFF</button>
+        <button type="button" id="panicBtn" class="panic-btn" title="MIDI Panic: All Notes Off, Sustain Off, Center Pitch">PANIC</button>
         <button type="button" id="sustainBtn">Sustain: OFF</button>
         <button type="button" id="editModeBtn">Edit Controls</button>
         <button type="button" id="resetMapBtn" title="Restore default names and MIDI numbers">Reset</button>
@@ -97,6 +114,10 @@
 
         <button type="button" id="sheetExportBtn" class="sheet-import-btn" title="Export current sheet or recorded take as MusicXML (.musicxml)">
             💾 Export XML
+        </button>
+
+        <button type="button" id="midiExportBtn" class="sheet-import-btn" title="Export humanized performance as Standard MIDI File (.mid)">
+            🎹 Export .mid
         </button>
 
         <div class="chord-param-group">
@@ -149,6 +170,7 @@
         </div>
 
         <button type="button" id="chordLoopBtn" class="active">Loop: ON</button>
+        <button type="button" id="dawSyncBtn" title="Sync BPM and Play/Stop to incoming DAW MIDI Clock">DAW Sync: OFF</button>
     </div>
 
     <textarea
@@ -180,8 +202,59 @@
             <h2 class="controls-heading">Switches</h2>
             <div class="switches-row" id="switchesContainer"></div>
         </section>
+        <section class="control-panel expression-panel" aria-label="Expression controls">
+            <h2 class="controls-heading">Expression (Pitch / Mod / XY Morph)</h2>
+            <div class="expression-row">
+                <div class="strip-unit">
+                    <span class="val-mini" id="pitchValDisplay">0</span>
+                    <div class="pitch-track" id="pitchTrack" aria-label="Pitch Bend">
+                        <div class="pitch-center-line"></div>
+                        <div class="pitch-fill" id="pitchFill"></div>
+                        <div class="pitch-thumb" id="pitchThumb"></div>
+                    </div>
+                    <span class="cc-sub">PITCH</span>
+                </div>
+                <div class="strip-unit" id="modUnit">
+                    <span class="val-mini" id="modValDisplay">0</span>
+                    <div class="mod-track" id="modTrack" aria-label="Modulation Wheel">
+                        <div class="mod-fill" id="modFill"></div>
+                        <div class="mod-thumb" id="modThumb"></div>
+                    </div>
+                    <span class="cc-sub" id="modLabel">MOD CC1</span>
+                </div>
+                <div class="xy-unit">
+                    <div class="xy-meta-row">
+                        <button type="button" class="xy-axis-btn" id="xyXEditBtn" title="Edit X-Axis CC">X: <span id="xyXLabel">Cutoff (74)</span></button>
+                        <button type="button" class="xy-axis-btn" id="xyYEditBtn" title="Edit Y-Axis CC">Y: <span id="xyYLabel">Resonance (71)</span></button>
+                        <span class="val-mini" id="xyValDisplay">64 / 64</span>
+                    </div>
+                    <div class="xy-pad" id="xyPad" aria-label="XY Morph Pad">
+                        <div class="xy-grid-h"></div>
+                        <div class="xy-grid-v"></div>
+                        <div class="xy-crosshair-x" id="xyCrossX"></div>
+                        <div class="xy-crosshair-y" id="xyCrossY"></div>
+                        <div class="xy-dot" id="xyDot"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
     </section>
-    <section class="pads-grid" id="padsContainer"></section>
+    <section class="pads-section" id="padsSection" aria-label="Drum and Note Pads">
+        <div class="pads-toolbar">
+            <button type="button" id="padVelModeBtn" class="active" title="Toggle vertical touch velocity vs fixed 120">Vel: Dynamic</button>
+            <div class="chord-param-group">
+                <label for="noteRepeatSelect">Note Repeat</label>
+                <select id="noteRepeatSelect">
+                    <option value="off" selected>OFF</option>
+                    <option value="1/8">1/8</option>
+                    <option value="1/16">1/16</option>
+                    <option value="1/16T">1/16T</option>
+                    <option value="1/32">1/32</option>
+                </select>
+            </div>
+        </div>
+        <div class="pads-grid" id="padsContainer"></div>
+    </section>
 </main>
 
 <div class="modal-backdrop" id="customModal" aria-hidden="true">
@@ -202,10 +275,15 @@
             </div>
 
             <div class="modal-field-group">
-                <label for="modalMidiInput">
-                    <span id="modalMidiLabel">MIDI CC (0 – 127)</span>
-                    <span class="note-preview-badge" id="notePreviewBadge"></span>
-                </label>
+                <div class="modal-label-row">
+                    <label for="modalMidiInput">
+                        <span id="modalMidiLabel">MIDI CC (0 – 127)</span>
+                        <span class="note-preview-badge" id="notePreviewBadge"></span>
+                    </label>
+                    <button type="button" class="midi-learn-btn" id="midiLearnBtn" title="Listen for incoming MIDI CC or Note from DAW">
+                        MIDI Learn
+                    </button>
+                </div>
                 <div class="stepper-row">
                     <button type="button" class="step-btn" data-step="-10">-10</button>
                     <button type="button" class="step-btn" data-step="-1">-1</button>
@@ -214,6 +292,18 @@
                     <button type="button" class="step-btn" data-step="10">+10</button>
                 </div>
             </div>
+        </div>
+
+        <div class="modal-fields" id="modalPortsFields" style="display: none;">
+            <div class="modal-field-group">
+                <label for="modalOutPortSelect">MIDI Out Port (To DAW)</label>
+                <select id="modalOutPortSelect" class="modal-input"></select>
+            </div>
+            <div class="modal-field-group">
+                <label for="modalInPortSelect">MIDI In Port (From DAW)</label>
+                <select id="modalInPortSelect" class="modal-input"></select>
+            </div>
+            <button type="button" class="btn-modal" id="modalRefreshPortsBtn">↻ Refresh Available Ports</button>
         </div>
 
         <div class="modal-error" id="modalError"></div>
@@ -225,7 +315,7 @@
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="./vendor/jszip.min.js"></script>
 <script type="module" src="./js/app.js"></script>
 </body>
 </html>
