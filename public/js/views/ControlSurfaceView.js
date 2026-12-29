@@ -6,6 +6,14 @@ export class ControlSurfaceView {
     constructor() {
         this.statusDot = document.getElementById('statusDot');
         this.statusText = document.getElementById('statusText');
+        this.bankSelect = document.getElementById('bankSelect');
+        this.saveBankBtn = document.getElementById('saveBankBtn');
+        this.deleteBankBtn = document.getElementById('deleteBankBtn');
+        this.exportBanksBtn = document.getElementById('exportBanksBtn');
+        this.importBanksInput = document.getElementById('importBanksInput');
+        this.midiPortsBtn = document.getElementById('midiPortsBtn');
+        this.previewSynthBtn = document.getElementById('previewSynthBtn');
+        this.panicBtn = document.getElementById('panicBtn');
         this.sustainBtn = document.getElementById('sustainBtn');
         this.editModeBtn = document.getElementById('editModeBtn');
         this.resetMapBtn = document.getElementById('resetMapBtn');
@@ -16,11 +24,36 @@ export class ControlSurfaceView {
         this.chordPanel = document.getElementById('chordPanel');
         this.mainWorkspace = document.getElementById('mainWorkspace');
         this.controlsSection = document.getElementById('controlsSection');
+        this.padsSection = document.getElementById('padsSection');
 
         this.knobsContainer = document.getElementById('knobsContainer');
         this.fadersContainer = document.getElementById('fadersContainer');
         this.switchesContainer = document.getElementById('switchesContainer');
         this.padsContainer = document.getElementById('padsContainer');
+        this.padVelModeBtn = document.getElementById('padVelModeBtn');
+        this.noteRepeatSelect = document.getElementById('noteRepeatSelect');
+
+        this.pitchTrack = document.getElementById('pitchTrack');
+        this.pitchFill = document.getElementById('pitchFill');
+        this.pitchThumb = document.getElementById('pitchThumb');
+        this.pitchValDisplay = document.getElementById('pitchValDisplay');
+
+        this.modUnit = document.getElementById('modUnit');
+        this.modTrack = document.getElementById('modTrack');
+        this.modFill = document.getElementById('modFill');
+        this.modThumb = document.getElementById('modThumb');
+        this.modValDisplay = document.getElementById('modValDisplay');
+        this.modLabel = document.getElementById('modLabel');
+
+        this.xyPad = document.getElementById('xyPad');
+        this.xyDot = document.getElementById('xyDot');
+        this.xyCrossX = document.getElementById('xyCrossX');
+        this.xyCrossY = document.getElementById('xyCrossY');
+        this.xyXLabel = document.getElementById('xyXLabel');
+        this.xyYLabel = document.getElementById('xyYLabel');
+        this.xyXEditBtn = document.getElementById('xyXEditBtn');
+        this.xyYEditBtn = document.getElementById('xyYEditBtn');
+        this.xyValDisplay = document.getElementById('xyValDisplay');
 
         this.knobElements = [];
         this.faderElements = [];
@@ -50,6 +83,7 @@ export class ControlSurfaceView {
 
         const isSingleTab = tabName !== 'all';
         document.body.classList.toggle('single-tab-mode', isSingleTab);
+        document.body.classList.toggle('controls-tab-mode', tabName === 'controls');
 
         const showChords = tabName === 'all' || tabName === 'chords';
         const showControls = tabName === 'all' || tabName === 'controls';
@@ -57,10 +91,16 @@ export class ControlSurfaceView {
 
         this.chordPanel.classList.toggle('tab-hidden', !showChords);
         this.controlsSection.classList.toggle('tab-hidden', !showControls);
-        this.padsContainer.classList.toggle('tab-hidden', !showPads);
+        (this.padsSection || this.padsContainer).classList.toggle('tab-hidden', !showPads);
         this.mainWorkspace.classList.toggle('tab-hidden', !showControls && !showPads);
 
         this.refreshAllMarquees();
+    }
+
+    setPreviewSynthState(isEnabled) {
+        if (!this.previewSynthBtn) return;
+        this.previewSynthBtn.classList.toggle('sustain-active', isEnabled);
+        this.previewSynthBtn.textContent = isEnabled ? '🔊 Synth: ON' : '🔊 Synth: OFF';
     }
 
     setSustainState(isOn) {
@@ -77,11 +117,90 @@ export class ControlSurfaceView {
         this.editModeBtn.textContent = isEditMode ? 'Done Editing' : 'Edit Controls';
     }
 
+    renderBankOptions(banks, activeBankId) {
+        if (!this.bankSelect) return;
+        this.bankSelect.innerHTML = '';
+        banks.forEach((bank) => {
+            const opt = document.createElement('option');
+            opt.value = bank.id;
+            opt.textContent = bank.name;
+            this.bankSelect.appendChild(opt);
+        });
+        this.bankSelect.value = activeBankId;
+        if (this.deleteBankBtn) {
+            this.deleteBankBtn.disabled = banks.length <= 1;
+        }
+    }
+
+    setPadVelocityMode(mode) {
+        if (!this.padVelModeBtn) return;
+        const isDynamic = mode === 'dynamic';
+        this.padVelModeBtn.classList.toggle('active', isDynamic);
+        this.padVelModeBtn.textContent = isDynamic ? 'Vel: Dynamic' : 'Vel: Fixed';
+    }
+
+    updatePitchBend(value) {
+        const clamped = Math.max(0, Math.min(16383, value));
+        const pct = (clamped / 16383) * 100;
+        const centered = Math.round(((clamped - 8192) / 8192) * 100);
+        if (this.pitchThumb) this.pitchThumb.style.bottom = `${pct}%`;
+        if (this.pitchFill) {
+            if (pct >= 50) {
+                this.pitchFill.style.bottom = '50%';
+                this.pitchFill.style.height = `${pct - 50}%`;
+            } else {
+                this.pitchFill.style.bottom = `${pct}%`;
+                this.pitchFill.style.height = `${50 - pct}%`;
+            }
+        }
+        if (this.pitchValDisplay) {
+            this.pitchValDisplay.textContent = centered > 0 ? `+${centered}` : String(centered);
+        }
+    }
+
+    updateModWheel(value) {
+        const clamped = Math.max(0, Math.min(127, value));
+        const pct = (clamped / 127) * 100;
+        if (this.modFill) this.modFill.style.height = `${pct}%`;
+        if (this.modThumb) this.modThumb.style.bottom = `${pct}%`;
+        if (this.modValDisplay) this.modValDisplay.textContent = String(clamped);
+    }
+
+    updateXyPad(x, y) {
+        const cx = Math.max(0, Math.min(127, x));
+        const cy = Math.max(0, Math.min(127, y));
+        const pctX = (cx / 127) * 100;
+        const pctY = (cy / 127) * 100;
+        if (this.xyDot) {
+            this.xyDot.style.left = `${pctX}%`;
+            this.xyDot.style.bottom = `${pctY}%`;
+        }
+        if (this.xyCrossX) this.xyCrossX.style.left = `${pctX}%`;
+        if (this.xyCrossY) this.xyCrossY.style.bottom = `${pctY}%`;
+        if (this.xyValDisplay) this.xyValDisplay.textContent = `${cx} / ${cy}`;
+    }
+
+    updateXyMeta(xy) {
+        if (this.xyXLabel) this.xyXLabel.textContent = `${xy.xName} (${xy.xCc})`;
+        if (this.xyYLabel) this.xyYLabel.textContent = `${xy.yName} (${xy.yCc})`;
+    }
+
+    updateModMeta(mod) {
+        if (this.modLabel) {
+            this.modLabel.textContent = `${mod.name} CC${mod.cc}`;
+        }
+    }
+
     renderSurface(model, handlers) {
         this.#renderKnobs(model, handlers);
         this.#renderFaders(model, handlers);
         this.#renderSwitches(model, handlers);
         this.#renderPads(model, handlers);
+        this.updateXyMeta(model.map.xy);
+        this.updateXyPad(model.xyValues.x, model.xyValues.y);
+        this.updatePitchBend(model.pitchBendValue);
+        this.updateModMeta(model.map.mod);
+        this.updateModWheel(model.modWheelValue);
         this.refreshAllMarquees();
     }
 
@@ -91,7 +210,7 @@ export class ControlSurfaceView {
             const unit = document.createElement('div');
             unit.className = 'knob-unit';
             unit.innerHTML = `
-                <div class="marquee-box"><span class="marquee-text">${model.map.knobNames[i]}</span></div>
+                <div class="marquee-box"><span class="marquee-text"></span></div>
                 <span class="cc-sub">CC ${model.map.knobs[i]}</span>
                 <div class="knob-dial"><div class="knob-indicator"></div></div>
                 <span class="val-mini">64</span>
@@ -105,6 +224,7 @@ export class ControlSurfaceView {
                 indicator: unit.querySelector('.knob-indicator'),
                 valDisplay: unit.querySelector('.val-mini'),
             };
+            refs.labelEl.textContent = model.map.knobNames[i];
             this.knobElements[i] = refs;
             this.updateKnobValue(i, model.knobValues[i]);
             handlers.bindKnobEvents(i, refs);
@@ -124,7 +244,7 @@ export class ControlSurfaceView {
                     <div class="fader-fill"></div>
                     <div class="fader-cap"></div>
                 </div>
-                <div class="marquee-box"><span class="marquee-text">${model.map.faderNames[i]}</span></div>
+                <div class="marquee-box"><span class="marquee-text"></span></div>
                 <span class="cc-sub">CC ${model.map.faders[i]}</span>
             `;
 
@@ -138,6 +258,7 @@ export class ControlSurfaceView {
                 labelEl: unit.querySelector('.marquee-text'),
                 ccSubEl: unit.querySelector('.cc-sub'),
             };
+            refs.labelEl.textContent = model.map.faderNames[i];
             this.faderElements[i] = refs;
             this.updateFaderValue(i, model.faderValues[i]);
             handlers.bindFaderEvents(i, refs);
@@ -157,7 +278,7 @@ export class ControlSurfaceView {
                     <span class="switch-led"></span>
                     <span class="switch-state">OFF</span>
                 </button>
-                <div class="marquee-box"><span class="marquee-text">${model.map.switchNames[i]}</span></div>
+                <div class="marquee-box"><span class="marquee-text"></span></div>
                 <span class="cc-sub">CC ${model.map.switches[i]}</span>
             `;
 
@@ -169,6 +290,7 @@ export class ControlSurfaceView {
                 labelEl: unit.querySelector('.marquee-text'),
                 ccSubEl: unit.querySelector('.cc-sub'),
             };
+            refs.labelEl.textContent = model.map.switchNames[i];
             this.switchElements[i] = refs;
             this.updateSwitchValue(i, model.switchValues[i]);
             handlers.bindSwitchEvents(i, refs);
@@ -184,7 +306,7 @@ export class ControlSurfaceView {
             const pad = document.createElement('div');
             pad.className = 'pad';
             pad.innerHTML = `
-                <div class="marquee-box"><span class="marquee-text">${model.map.padNames[index]}</span></div>
+                <div class="marquee-box"><span class="marquee-text"></span></div>
                 <span class="pad-note">${ControllerStateModel.formatNoteName(note)} (${note})</span>
             `;
 
@@ -194,6 +316,7 @@ export class ControlSurfaceView {
                 nameLabel: pad.querySelector('.marquee-text'),
                 noteLabel: pad.querySelector('.pad-note'),
             };
+            refs.nameLabel.textContent = model.map.padNames[index];
             this.padElements[index] = refs;
             handlers.bindPadEvents(index, refs);
 

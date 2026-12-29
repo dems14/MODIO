@@ -6,8 +6,9 @@ export class PlaybackScheduler {
         this.onPlaybackStateChange = onPlaybackStateChange;
 
         this.timerId = null;
-        this.scheduledNoteTimers = new Set();
-        this.activeNotes = new Set();
+        this.scheduledOnTimers = new Set();
+        this.scheduledOffTimers = new Set();
+        this.activeNoteCounts = new Map();
         this.nextStepDeadline = 0;
         this.totalBarsPlayed = 0;
     }
@@ -27,7 +28,7 @@ export class PlaybackScheduler {
         this.totalBarsPlayed = safeStart;
         this.onPlaybackStateChange?.(true);
 
-        this.#triggerStep(safeStart);
+        this.#triggerStep(safeStart, { hardReset: true });
         this.nextStepDeadline = performance.now() + this.chordModel.getStepDurationMs(safeStart);
 
         if (this.timerId) clearInterval(this.timerId);
@@ -50,7 +51,7 @@ export class PlaybackScheduler {
                 }
 
                 this.chordModel.currentStepIndex = nextIdx;
-                this.#triggerStep(nextIdx);
+                this.#triggerStep(nextIdx, { hardReset: false });
                 this.nextStepDeadline += this.chordModel.getStepDurationMs(nextIdx);
             }
         }, 15);
@@ -59,7 +60,7 @@ export class PlaybackScheduler {
     jumpToStep(index) {
         if (this.isPlaying) {
             this.chordModel.currentStepIndex = index;
-            this.#triggerStep(index);
+            this.#triggerStep(index, { hardReset: true });
             this.nextStepDeadline = performance.now() + this.chordModel.getStepDurationMs(index);
         } else {
             this.start(index);
@@ -82,17 +83,27 @@ export class PlaybackScheduler {
     }
 
     releaseActiveNotes() {
-        this.scheduledNoteTimers.forEach((id) => clearTimeout(id));
-        this.scheduledNoteTimers.clear();
+        this.#clearPendingOnTimers();
+        this.scheduledOffTimers.forEach((id) => clearTimeout(id));
+        this.scheduledOffTimers.clear();
 
-        this.activeNotes.forEach((note) => {
+        this.activeNoteCounts.forEach((_count, note) => {
             this.sendMidi?.({ type: 'noteoff', note });
         });
-        this.activeNotes.clear();
+        this.activeNoteCounts.clear();
     }
 
-    #triggerStep(index) {
-        this.releaseActiveNotes();
+    #clearPendingOnTimers() {
+        this.scheduledOnTimers.forEach((id) => clearTimeout(id));
+        this.scheduledOnTimers.clear();
+    }
+
+    #triggerStep(index, { hardReset = false } = {}) {
+        if (hardReset) {
+            this.releaseActiveNotes();
+        } else {
+            this.#clearPendingOnTimers();
+        }
         this.onStepChange?.(index);
 
         const chords = this.chordModel.parsedChords;
@@ -112,22 +123,31 @@ export class PlaybackScheduler {
 
         events.forEach(({ note, velocity, delayMs, durationMs }) => {
             const onTimer = setTimeout(() => {
-                this.scheduledNoteTimers.delete(onTimer);
+                this.scheduledOnTimers.delete(onTimer);
                 if (!this.chordModel.isPlaying) return;
 
+                const prevCount = this.activeNoteCounts.get(note) || 0;
+                if (prevCount > 0) {
+                    this.sendMidi?.({ type: 'noteoff', note });
+                }
+                this.activeNoteCounts.set(note, prevCount + 1);
                 this.sendMidi?.({ type: 'noteon', note, velocity });
-                this.activeNotes.add(note);
 
                 const offTimer = setTimeout(() => {
-                    this.scheduledNoteTimers.delete(offTimer);
-                    this.sendMidi?.({ type: 'noteoff', note });
-                    this.activeNotes.delete(note);
+                    this.scheduledOffTimers.delete(offTimer);
+                    const remaining = (this.activeNoteCounts.get(note) || 1) - 1;
+                    if (remaining <= 0) {
+                        this.activeNoteCounts.delete(note);
+                        this.sendMidi?.({ type: 'noteoff', note });
+                    } else {
+                        this.activeNoteCounts.set(note, remaining);
+                    }
                 }, durationMs);
 
-                this.scheduledNoteTimers.add(offTimer);
+                this.scheduledOffTimers.add(offTimer);
             }, delayMs);
 
-            this.scheduledNoteTimers.add(onTimer);
+            this.scheduledOnTimers.add(onTimer);
         });
     }
 }

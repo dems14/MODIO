@@ -1,9 +1,13 @@
 import { ChordSequencerModel } from '../models/ChordSequencerModel.js';
 import { MusicXmlService } from '../services/MusicXmlService.js';
+import { MidiExportService } from '../services/MidiExportService.js';
+import { WebAudioSynthService } from '../services/WebAudioSynthService.js';
 import { MidiTransportService } from '../services/MidiTransportService.js';
 import { PlaybackScheduler } from '../services/PlaybackScheduler.js';
 import { MidiRecorderService } from '../services/MidiRecorderService.js';
 import { TouchGestureHandler } from '../services/TouchGestureHandler.js';
+
+const PIN_STORAGE_KEY = 'wifi_midi_pairing_pin_v1';
 
 export class MidiClientController {
     constructor(model, surfaceView, modalView, chordModel, chordView) {
@@ -13,20 +17,37 @@ export class MidiClientController {
         this.chordModel = chordModel;
         this.chordView = chordView;
 
-        this.draggingKnobs = new Array(8).fill(false);
-        this.draggingFaders = new Array(8).fill(false);
+        this.activeKnobPointers = new Array(8).fill(null);
+        this.activeFaderPointers = new Array(8).fill(null);
+        this.activePitchPointer = null;
+        this.activeModPointer = null;
+        this.activeXyPointer = null;
+        this.padRepeatTimers = new Map();
+        this.dawSyncEnabled = false;
+        this.isPromptingPin = false;
+        this.wakeLockSentinel = null;
+        this.previewSynth = new WebAudioSynthService();
+        this.lastMidiStatus = {
+            connected: false,
+            outPort: null,
+            inPort: null,
+            availableOutputs: [],
+            availableInputs: [],
+        };
 
         this.transport = new MidiTransportService({
             getChannel: () => this.model.midiChannel,
+            getPin: () => localStorage.getItem(PIN_STORAGE_KEY) || '',
             onStatusChange: (connected, label) => {
                 this.surfaceView.setConnectionStatus(connected, label);
             },
             onMessage: (msg) => this.#handleIncomingMidi(msg),
+            onAuthRequired: () => this.#promptForPairingPin(),
         });
 
         this.scheduler = new PlaybackScheduler({
             chordModel: this.chordModel,
-            sendMidi: (payload) => this.transport.send(payload),
+            sendMidi: (payload) => this.#emitMidi(payload),
             onStepChange: (stepIndex) => this.chordView.highlightStep(stepIndex),
             onPlaybackStateChange: (isPlaying) => this.chordView.setPlaybackState(isPlaying),
         });
@@ -46,8 +67,11 @@ export class MidiClientController {
 
         this.touchHandler = new TouchGestureHandler({
             onTwoFingerStart: () => {
-                this.draggingKnobs.fill(false);
-                this.draggingFaders.fill(false);
+                this.activeKnobPointers.fill(null);
+                this.activeFaderPointers.fill(null);
+                this.activePitchPointer = null;
+                this.activeModPointer = null;
+                this.activeXyPointer = null;
             },
         });
     }
@@ -55,23 +79,56 @@ export class MidiClientController {
     initialize() {
         this.surfaceView.renderChannelOptions();
         this.surfaceView.channelSelect.value = String(this.model.midiChannel);
+        this.surfaceView.renderBankOptions(this.model.banks, this.model.activeBankId);
+        this.surfaceView.setPadVelocityMode(this.model.padVelocityMode);
 
         this.#bindHeaderEvents();
         this.#bindTabEvents();
+        this.#bindExpressionEvents();
+        this.#bindPadToolbarEvents();
         this.#bindChordSequencerEvents();
         this.touchHandler.bind();
 
         this.chordView.syncFromModel(this.chordModel);
-        this.surfaceView.renderSurface(this.model, {
-            bindKnobEvents: (i, refs) => this.#bindKnobEvents(i, refs),
-            bindFaderEvents: (i, refs) => this.#bindFaderEvents(i, refs),
-            bindPadEvents: (i, refs) => this.#bindPadEvents(i, refs),
-        });
+        this.#renderControlSurface();
 
         this.surfaceView.setActiveTab(this.model.activeTab);
 
         window.addEventListener('resize', () => this.surfaceView.refreshAllMarquees());
+        this.#setupScreenWakeLock();
         this.transport.connect();
+    }
+
+    #setupScreenWakeLock() {
+        if (!('wakeLock' in navigator) || typeof navigator.wakeLock?.request !== 'function') return;
+
+        const acquire = async () => {
+            if (document.visibilityState !== 'visible' || this.wakeLockSentinel) return;
+            try {
+                this.wakeLockSentinel = await navigator.wakeLock.request('screen');
+                this.wakeLockSentinel.addEventListener('release', () => {
+                    this.wakeLockSentinel = null;
+                });
+            } catch {
+                // Ignore if browser rejects wake lock before gesture or low-power mode
+            }
+        };
+
+        document.addEventListener('pointerdown', acquire, { passive: true });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                acquire();
+            }
+        });
+    }
+
+    #renderControlSurface() {
+        this.surfaceView.renderSurface(this.model, {
+            bindKnobEvents: (i, refs) => this.#bindKnobEvents(i, refs),
+            bindFaderEvents: (i, refs) => this.#bindFaderEvents(i, refs),
+            bindSwitchEvents: (i, refs) => this.#bindSwitchEvents(i, refs),
+            bindPadEvents: (i, refs) => this.#bindPadEvents(i, refs),
+        });
     }
 
     #bindTabEvents() {
@@ -86,10 +143,111 @@ export class MidiClientController {
     }
 
     #bindHeaderEvents() {
+        this.surfaceView.bankSelect?.addEventListener('change', (e) => {
+            if (this.model.selectBank(e.target.value)) {
+                this.#renderControlSurface();
+                this.surfaceView.setActiveTab(this.model.activeTab);
+            }
+        });
+
+        this.surfaceView.saveBankBtn?.addEventListener('click', async () => {
+            const name = await this.modalView.openPrompt({
+                title: 'Save Controller Bank',
+                label: 'New Bank Name',
+                defaultValue: '',
+                placeholder: 'e.g. Ableton Live Set',
+                confirmText: 'Save Bank',
+            });
+            if (!name) return;
+            if (this.model.saveAsNewBank(name)) {
+                this.surfaceView.renderBankOptions(this.model.banks, this.model.activeBankId);
+            }
+        });
+
+        this.surfaceView.deleteBankBtn?.addEventListener('click', async () => {
+            if (this.model.banks.length <= 1) return;
+            const current = this.model.banks.find((b) => b.id === this.model.activeBankId);
+            const confirmed = await this.modalView.openConfirm({
+                title: 'Delete Bank',
+                message: `Delete preset bank "${current?.name || ''}"?`,
+                confirmText: 'Delete',
+                isDanger: true,
+            });
+            if (confirmed && this.model.deleteActiveBank()) {
+                this.surfaceView.renderBankOptions(this.model.banks, this.model.activeBankId);
+                this.#renderControlSurface();
+                this.surfaceView.setActiveTab(this.model.activeTab);
+            }
+        });
+
+        this.surfaceView.exportBanksBtn?.addEventListener('click', () => {
+            const json = this.model.exportBanksJson();
+            const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'modio-banks.json';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+        });
+
+        this.surfaceView.importBanksInput?.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            try {
+                const text = await file.text();
+                this.model.importBanksJson(text);
+                this.surfaceView.renderBankOptions(this.model.banks, this.model.activeBankId);
+                this.#renderControlSurface();
+                this.surfaceView.setActiveTab(this.model.activeTab);
+            } catch (err) {
+                await this.modalView.openConfirm({
+                    title: 'Bank Import Error',
+                    message: err.message,
+                    confirmText: 'OK',
+                    isDanger: true,
+                });
+            } finally {
+                e.target.value = '';
+            }
+        });
+
+        this.surfaceView.midiPortsBtn?.addEventListener('click', async () => {
+            this.transport.send({ type: 'list_ports' });
+            const selection = await this.modalView.openMidiPorts({
+                outputs: this.lastMidiStatus.availableOutputs,
+                inputs: this.lastMidiStatus.availableInputs,
+                activeOut: this.lastMidiStatus.outPort || '',
+                activeIn: this.lastMidiStatus.inPort || '',
+                onRefresh: () => this.transport.send({ type: 'list_ports' }),
+            });
+            if (selection && (selection.outPort || selection.inPort)) {
+                this.transport.send({
+                    type: 'select_ports',
+                    outPort: selection.outPort,
+                    inPort: selection.inPort,
+                });
+            }
+        });
+
+        this.surfaceView.previewSynthBtn?.addEventListener('click', () => {
+            const next = !this.previewSynth.enabled;
+            this.previewSynth.setEnabled(next);
+            this.previewSynth.setSustain(this.model.isSustainOn);
+            this.surfaceView.setPreviewSynthState(next);
+        });
+
+        this.surfaceView.panicBtn?.addEventListener('click', () => {
+            this.#triggerMidiPanic();
+        });
+
         this.surfaceView.sustainBtn.addEventListener('click', () => {
             const nextState = !this.model.isSustainOn;
             this.model.setSustain(nextState);
             this.surfaceView.setSustainState(nextState);
+            this.previewSynth.setSustain(nextState);
             this.transport.send({
                 type: 'cc',
                 cc: 64,
@@ -111,11 +269,7 @@ export class MidiClientController {
             });
             if (confirmed) {
                 this.model.reset();
-                this.surfaceView.renderSurface(this.model, {
-                    bindKnobEvents: (i, refs) => this.#bindKnobEvents(i, refs),
-                    bindFaderEvents: (i, refs) => this.#bindFaderEvents(i, refs),
-                    bindPadEvents: (i, refs) => this.#bindPadEvents(i, refs),
-                });
+                this.#renderControlSurface();
                 this.surfaceView.setActiveTab(this.model.activeTab);
             }
         });
@@ -232,6 +386,38 @@ export class MidiClientController {
             MusicXmlService.downloadMusicXml(xmlContent, chosenTitle);
         });
 
+        this.chordView.midiExportBtn?.addEventListener('click', async () => {
+            if (!this.chordModel.parsedChords.length) return;
+
+            const chosenTitle = await this.modalView.openPrompt({
+                title: 'Export Standard MIDI (.mid)',
+                label: 'MIDI File Name',
+                defaultValue: 'MODIO Session',
+                placeholder: 'e.g. Gospel Progression',
+                confirmText: 'Export .mid',
+            });
+            if (!chosenTitle) return;
+
+            const bytes = MidiExportService.buildMidiBytes(
+                {
+                    parsedChords: this.chordModel.parsedChords,
+                    bpm: this.chordModel.bpm,
+                    beatsPerBar: this.chordModel.beatsPerBar,
+                    beatUnit: this.chordModel.beatUnit,
+                    channel: this.model.midiChannel,
+                    buildStepEvents: (chord, durMs, idx, next) =>
+                        this.chordModel.buildStepEvents(chord, durMs, idx, next),
+                },
+                chosenTitle
+            );
+            MidiExportService.downloadMidi(bytes, chosenTitle);
+        });
+
+        this.chordView.dawSyncBtn?.addEventListener('click', () => {
+            this.dawSyncEnabled = !this.dawSyncEnabled;
+            this.chordView.setDawSyncState(this.dawSyncEnabled);
+        });
+
         this.chordView.onCardSelect = (index) => {
             this.scheduler.jumpToStep(index);
         };
@@ -276,25 +462,359 @@ export class MidiClientController {
         });
     }
 
+    #bindPadToolbarEvents() {
+        this.surfaceView.padVelModeBtn?.addEventListener('click', () => {
+            const next = this.model.padVelocityMode === 'dynamic' ? 'fixed' : 'dynamic';
+            this.model.setPadVelocityMode(next);
+            this.surfaceView.setPadVelocityMode(next);
+        });
+
+        this.surfaceView.noteRepeatSelect?.addEventListener('change', (e) => {
+            this.model.setNoteRepeatRate(e.target.value);
+        });
+    }
+
+    #bindExpressionEvents() {
+        const pitchTrack = this.surfaceView.pitchTrack;
+        if (pitchTrack) {
+            const updatePitchFromY = (clientY) => {
+                const rect = pitchTrack.getBoundingClientRect();
+                const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / Math.max(1, rect.height)));
+                const val = Math.round(ratio * 16383);
+                if (val !== this.model.pitchBendValue) {
+                    this.model.pitchBendValue = val;
+                    this.surfaceView.updatePitchBend(val);
+                    this.transport.send({ type: 'pitch', value: val });
+                }
+            };
+
+            pitchTrack.addEventListener('pointerdown', (e) => {
+                if (this.model.isEditMode || this.activePitchPointer !== null) return;
+                pitchTrack.setPointerCapture(e.pointerId);
+                this.activePitchPointer = e.pointerId;
+                updatePitchFromY(e.clientY);
+            });
+
+            pitchTrack.addEventListener('pointermove', (e) => {
+                if (this.activePitchPointer !== e.pointerId) return;
+                updatePitchFromY(e.clientY);
+            });
+
+            const springCenter = (e) => {
+                if (this.activePitchPointer !== e.pointerId) return;
+                this.activePitchPointer = null;
+                this.model.pitchBendValue = 8192;
+                this.surfaceView.updatePitchBend(8192);
+                this.transport.send({ type: 'pitch', value: 8192 });
+            };
+            pitchTrack.addEventListener('pointerup', springCenter);
+            pitchTrack.addEventListener('pointercancel', springCenter);
+        }
+
+        const modUnit = this.surfaceView.modUnit;
+        modUnit?.addEventListener('click', async () => {
+            if (!this.model.isEditMode) return;
+            const res = await this.modalView.openEdit({
+                title: 'Edit Mod Strip',
+                currentName: this.model.map.mod.name,
+                currentMidi: this.model.map.mod.cc,
+                controlType: 'xy',
+            });
+            if (res) {
+                this.model.updateControlConfig('mod', 0, res.name, res.midi);
+                this.surfaceView.updateModMeta(this.model.map.mod);
+            }
+        });
+
+        const modTrack = this.surfaceView.modTrack;
+        if (modTrack) {
+            const updateModFromY = (clientY) => {
+                const rect = modTrack.getBoundingClientRect();
+                const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / Math.max(1, rect.height)));
+                const val = Math.round(ratio * 127);
+                if (val !== this.model.modWheelValue) {
+                    this.model.modWheelValue = val;
+                    this.surfaceView.updateModWheel(val);
+                    this.transport.send({ type: 'cc', cc: this.model.map.mod.cc, value: val });
+                }
+            };
+
+            modTrack.addEventListener('pointerdown', (e) => {
+                if (this.model.isEditMode || this.activeModPointer !== null) return;
+                modTrack.setPointerCapture(e.pointerId);
+                this.activeModPointer = e.pointerId;
+                updateModFromY(e.clientY);
+            });
+
+            modTrack.addEventListener('pointermove', (e) => {
+                if (this.activeModPointer !== e.pointerId) return;
+                updateModFromY(e.clientY);
+            });
+
+            const releaseMod = (e) => {
+                if (this.activeModPointer === e.pointerId) this.activeModPointer = null;
+            };
+            modTrack.addEventListener('pointerup', releaseMod);
+            modTrack.addEventListener('pointercancel', releaseMod);
+        }
+
+        const xyPad = this.surfaceView.xyPad;
+        if (xyPad) {
+            const updateXyFromPoint = (clientX, clientY) => {
+                const rect = xyPad.getBoundingClientRect();
+                const ratioX = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+                const ratioY = Math.max(0, Math.min(1, (rect.bottom - clientY) / Math.max(1, rect.height)));
+                const nextX = Math.round(ratioX * 127);
+                const nextY = Math.round(ratioY * 127);
+
+                if (nextX !== this.model.xyValues.x) {
+                    this.model.xyValues.x = nextX;
+                    this.transport.send({ type: 'cc', cc: this.model.map.xy.xCc, value: nextX });
+                }
+                if (nextY !== this.model.xyValues.y) {
+                    this.model.xyValues.y = nextY;
+                    this.transport.send({ type: 'cc', cc: this.model.map.xy.yCc, value: nextY });
+                }
+                this.surfaceView.updateXyPad(nextX, nextY);
+            };
+
+            xyPad.addEventListener('pointerdown', (e) => {
+                if (this.model.isEditMode || this.activeXyPointer !== null) return;
+                xyPad.setPointerCapture(e.pointerId);
+                this.activeXyPointer = e.pointerId;
+                updateXyFromPoint(e.clientX, e.clientY);
+            });
+
+            xyPad.addEventListener('pointermove', (e) => {
+                if (this.activeXyPointer !== e.pointerId) return;
+                updateXyFromPoint(e.clientX, e.clientY);
+            });
+
+            const releaseXy = (e) => {
+                if (this.activeXyPointer === e.pointerId) this.activeXyPointer = null;
+            };
+            xyPad.addEventListener('pointerup', releaseXy);
+            xyPad.addEventListener('pointercancel', releaseXy);
+        }
+
+        this.surfaceView.xyXEditBtn?.addEventListener('click', async () => {
+            const res = await this.modalView.openEdit({
+                title: 'Edit XY Pad — X Axis',
+                currentName: this.model.map.xy.xName,
+                currentMidi: this.model.map.xy.xCc,
+                controlType: 'xy',
+            });
+            if (res) {
+                this.model.updateControlConfig('xy_x', 0, res.name, res.midi);
+                this.surfaceView.updateXyMeta(this.model.map.xy);
+            }
+        });
+
+        this.surfaceView.xyYEditBtn?.addEventListener('click', async () => {
+            const res = await this.modalView.openEdit({
+                title: 'Edit XY Pad — Y Axis',
+                currentName: this.model.map.xy.yName,
+                currentMidi: this.model.map.xy.yCc,
+                controlType: 'xy',
+            });
+            if (res) {
+                this.model.updateControlConfig('xy_y', 0, res.name, res.midi);
+                this.surfaceView.updateXyMeta(this.model.map.xy);
+            }
+        });
+    }
+
+    #triggerMidiPanic() {
+        if (this.scheduler.isPlaying) {
+            this.scheduler.stop();
+        }
+        this.padRepeatTimers.forEach((timerId) => clearInterval(timerId));
+        this.padRepeatTimers.clear();
+
+        this.model.setSustain(false);
+        this.surfaceView.setSustainState(false);
+        this.model.pitchBendValue = 8192;
+        this.surfaceView.updatePitchBend(8192);
+
+        this.previewSynth.setSustain(false);
+        this.previewSynth.allNotesOff();
+
+        this.transport.send({ type: 'panic', allChannels: true });
+
+        if (this.surfaceView.panicBtn) {
+            this.surfaceView.panicBtn.classList.add('flashing');
+            setTimeout(() => this.surfaceView.panicBtn?.classList.remove('flashing'), 220);
+        }
+    }
+
+    #emitMidi(payload) {
+        if (this.previewSynth.enabled) {
+            if (payload.type === 'noteon' && (payload.velocity ?? 100) > 0) {
+                this.previewSynth.noteOn(payload.note, payload.velocity);
+            } else if (payload.type === 'noteoff' || (payload.type === 'noteon' && payload.velocity === 0)) {
+                this.previewSynth.noteOff(payload.note);
+            }
+        }
+        return this.transport.send(payload);
+    }
+
+    async #promptForPairingPin() {
+        if (this.isPromptingPin) return;
+        this.isPromptingPin = true;
+        try {
+            const enteredPin = await this.modalView.openPrompt({
+                title: 'LAN Pairing PIN Required',
+                message: 'Enter the MODIO_PIN configured on the server.',
+                label: 'Pairing PIN',
+                defaultValue: '',
+                placeholder: 'e.g. 1234',
+                confirmText: 'Connect',
+            });
+            if (enteredPin) {
+                localStorage.setItem(PIN_STORAGE_KEY, enteredPin.trim());
+                this.transport.connect();
+            }
+        } finally {
+            this.isPromptingPin = false;
+        }
+    }
+
     #handleIncomingMidi(msg) {
+        if (msg.type === 'daw_bpm') {
+            if (this.dawSyncEnabled && typeof msg.bpm === 'number') {
+                const rounded = Math.round(msg.bpm);
+                if (rounded !== this.chordModel.bpm) {
+                    this.chordModel.updateSettings({ bpm: rounded });
+                    if (this.chordView.bpmInput) this.chordView.bpmInput.value = String(rounded);
+                }
+            }
+            return;
+        }
+
+        if (msg.type === 'daw_transport') {
+            if (!this.dawSyncEnabled) return;
+            if (msg.action === 'start') {
+                if (this.recorder.isRecording) this.recorder.toggle(false);
+                this.scheduler.start(0);
+            } else if (msg.action === 'continue') {
+                if (!this.scheduler.isPlaying) {
+                    const resumeIdx = Math.max(0, this.chordModel.currentStepIndex);
+                    this.scheduler.start(resumeIdx);
+                }
+            } else if (msg.action === 'stop') {
+                if (this.scheduler.isPlaying) this.scheduler.stop();
+            }
+            return;
+        }
+
+        if (msg.type === 'midi_status') {
+            this.lastMidiStatus = {
+                connected: Boolean(msg.connected),
+                outPort: msg.outPort || null,
+                inPort: msg.inPort || null,
+                availableOutputs: Array.isArray(msg.availableOutputs) ? msg.availableOutputs : [],
+                availableInputs: Array.isArray(msg.availableInputs) ? msg.availableInputs : [],
+            };
+            if (this.modalView.activeMode === 'ports') {
+                this.modalView.updateMidiPortOptions({
+                    outputs: this.lastMidiStatus.availableOutputs,
+                    inputs: this.lastMidiStatus.availableInputs,
+                    activeOut: this.lastMidiStatus.outPort || '',
+                    activeIn: this.lastMidiStatus.inPort || '',
+                });
+            }
+            if (this.transport.isConnected) {
+                this.surfaceView.setConnectionStatus(
+                    this.lastMidiStatus.connected,
+                    this.lastMidiStatus.connected ? 'Connected' : 'Connected (No MIDI Port)'
+                );
+            }
+            return;
+        }
+
+        if (msg.type === 'state_sync') {
+            if (Array.isArray(msg.cc)) {
+                msg.cc.forEach((entry) => this.#applyIncomingCc(entry));
+            }
+            if (Array.isArray(msg.pitch)) {
+                msg.pitch.forEach((entry) => this.#applyIncomingPitch(entry));
+            }
+            return;
+        }
+
+        if (this.modalView.isMidiLearning && this.modalView.feedMidiLearn(msg)) {
+            return;
+        }
+
         if (msg.type === 'noteon' || msg.type === 'noteoff') {
             this.recorder.handleMidiMessage(msg);
             return;
         }
 
-        if (msg.type !== 'cc' || msg.channel !== this.model.midiChannel) return;
+        if (msg.type === 'pitch') {
+            this.#applyIncomingPitch(msg);
+            return;
+        }
+
+        if (msg.type === 'cc') {
+            this.#applyIncomingCc(msg);
+        }
+    }
+
+    #applyIncomingPitch(msg) {
+        if (msg.channel !== this.model.midiChannel || this.activePitchPointer !== null) return;
+        this.model.pitchBendValue = msg.value;
+        this.surfaceView.updatePitchBend(msg.value);
+    }
+
+    #applyIncomingCc(msg) {
+        if (msg.channel !== this.model.midiChannel) return;
+
+        if (msg.cc === 64) {
+            const isOn = msg.value >= 64;
+            this.model.setSustain(isOn);
+            this.surfaceView.setSustainState(isOn);
+        }
+
+        if (msg.cc === this.model.map.mod.cc && this.activeModPointer === null) {
+            this.model.modWheelValue = msg.value;
+            this.surfaceView.updateModWheel(msg.value);
+        }
+
+        if (this.activeXyPointer === null) {
+            let xyChanged = false;
+            if (msg.cc === this.model.map.xy.xCc) {
+                this.model.xyValues.x = msg.value;
+                xyChanged = true;
+            }
+            if (msg.cc === this.model.map.xy.yCc) {
+                this.model.xyValues.y = msg.value;
+                xyChanged = true;
+            }
+            if (xyChanged) {
+                this.surfaceView.updateXyPad(this.model.xyValues.x, this.model.xyValues.y);
+            }
+        }
 
         this.model.map.knobs.forEach((cc, idx) => {
-            if (cc === msg.cc && !this.draggingKnobs[idx]) {
+            if (cc === msg.cc && this.activeKnobPointers[idx] === null) {
                 this.model.knobValues[idx] = msg.value;
                 this.surfaceView.updateKnobValue(idx, msg.value);
             }
         });
 
         this.model.map.faders.forEach((cc, idx) => {
-            if (cc === msg.cc && !this.draggingFaders[idx]) {
+            if (cc === msg.cc && this.activeFaderPointers[idx] === null) {
                 this.model.faderValues[idx] = msg.value;
                 this.surfaceView.updateFaderValue(idx, msg.value);
+            }
+        });
+
+        this.model.map.switches.forEach((cc, idx) => {
+            if (cc === msg.cc) {
+                const isOn = msg.value >= 64;
+                this.model.switchValues[idx] = isOn;
+                this.surfaceView.updateSwitchValue(idx, isOn);
             }
         });
     }
@@ -318,15 +838,15 @@ export class MidiClientController {
         });
 
         unit.addEventListener('pointerdown', (e) => {
-            if (this.model.isEditMode || !e.isPrimary) return;
+            if (this.model.isEditMode || this.activeKnobPointers[index] !== null) return;
             unit.setPointerCapture(e.pointerId);
-            this.draggingKnobs[index] = true;
+            this.activeKnobPointers[index] = e.pointerId;
             startY = e.clientY;
             startVal = this.model.knobValues[index];
         });
 
         unit.addEventListener('pointermove', (e) => {
-            if (this.model.isEditMode || !this.draggingKnobs[index] || !unit.hasPointerCapture(e.pointerId)) return;
+            if (this.model.isEditMode || this.activeKnobPointers[index] !== e.pointerId) return;
             const deltaY = startY - e.clientY;
             const newVal = Math.max(0, Math.min(127, Math.round(startVal + deltaY * 0.8)));
 
@@ -337,8 +857,10 @@ export class MidiClientController {
             }
         });
 
-        const release = () => {
-            this.draggingKnobs[index] = false;
+        const release = (e) => {
+            if (this.activeKnobPointers[index] === e.pointerId) {
+                this.activeKnobPointers[index] = null;
+            }
         };
         unit.addEventListener('pointerup', release);
         unit.addEventListener('pointercancel', release);
@@ -372,22 +894,84 @@ export class MidiClientController {
         });
 
         unit.addEventListener('pointerdown', (e) => {
-            if (this.model.isEditMode || !e.isPrimary) return;
+            if (this.model.isEditMode || this.activeFaderPointers[index] !== null) return;
             track.setPointerCapture(e.pointerId);
-            this.draggingFaders[index] = true;
+            this.activeFaderPointers[index] = e.pointerId;
             computeAndSend(e.clientY);
         });
 
         track.addEventListener('pointermove', (e) => {
-            if (this.model.isEditMode || !this.draggingFaders[index] || !track.hasPointerCapture(e.pointerId)) return;
+            if (this.model.isEditMode || this.activeFaderPointers[index] !== e.pointerId) return;
             computeAndSend(e.clientY);
         });
 
-        const release = () => {
-            this.draggingFaders[index] = false;
+        const release = (e) => {
+            if (this.activeFaderPointers[index] === e.pointerId) {
+                this.activeFaderPointers[index] = null;
+            }
         };
         track.addEventListener('pointerup', release);
         track.addEventListener('pointercancel', release);
+    }
+
+    #bindSwitchEvents(index, { unit, btn }) {
+        unit.addEventListener('click', async () => {
+            if (!this.model.isEditMode) return;
+            const res = await this.modalView.openEdit({
+                title: `Edit Switch ${index + 1}`,
+                currentName: this.model.map.switchNames[index],
+                currentMidi: this.model.map.switches[index],
+                controlType: 'switch',
+            });
+            if (res) {
+                this.model.updateControlConfig('switch', index, res.name, res.midi);
+                this.surfaceView.updateSwitchMeta(index, res.name, res.midi);
+            }
+        });
+
+        btn.addEventListener('click', () => {
+            if (this.model.isEditMode) return;
+            const isOn = !this.model.switchValues[index];
+            this.model.switchValues[index] = isOn;
+            this.surfaceView.updateSwitchValue(index, isOn);
+            this.transport.send({
+                type: 'cc',
+                cc: this.model.map.switches[index],
+                value: isOn ? 127 : 0,
+            });
+        });
+    }
+
+    #computePadVelocity(e, pad) {
+        if (this.model.padVelocityMode === 'fixed') return 120;
+        const rect = pad.getBoundingClientRect();
+        const relY = Math.max(0, Math.min(1, (rect.bottom - e.clientY) / Math.max(1, rect.height)));
+        let vel = 48 + relY * 79;
+        if (typeof e.pressure === 'number' && e.pressure > 0 && e.pressure < 1 && e.pointerType !== 'mouse') {
+            vel = vel * 0.65 + (40 + e.pressure * 87) * 0.35;
+        }
+        return Math.max(1, Math.min(127, Math.round(vel)));
+    }
+
+    #getNoteRepeatIntervalMs() {
+        const multMap = {
+            '1/8': 0.5,
+            '1/16': 0.25,
+            '1/16T': 1 / 6,
+            '1/32': 0.125,
+        };
+        const mult = multMap[this.model.noteRepeatRate];
+        if (!mult) return null;
+        const quarterMs = 60000 / Math.max(20, this.chordModel.bpm || 105);
+        return Math.max(30, Math.round(quarterMs * mult));
+    }
+
+    #stopPadRepeat(index) {
+        const timerId = this.padRepeatTimers.get(index);
+        if (timerId) {
+            clearInterval(timerId);
+            this.padRepeatTimers.delete(index);
+        }
     }
 
     #bindPadEvents(index, { pad }) {
@@ -409,7 +993,7 @@ export class MidiClientController {
 
         const triggerOn = (e) => {
             e.preventDefault();
-            if (this.model.isEditMode || !e.isPrimary) return;
+            if (this.model.isEditMode || activePointerId !== null) return;
             activePointerId = e.pointerId;
             pad.setPointerCapture(e.pointerId);
             this.surfaceView.setPadActive(index, true);
@@ -419,18 +1003,32 @@ export class MidiClientController {
                 this.surfaceView.setPadSustained(index, true);
             }
 
-            this.transport.send({
-                type: 'noteon',
-                note: this.model.map.pads[index],
-                velocity: 120,
-            });
+            const velocity = this.#computePadVelocity(e, pad);
+            const note = this.model.map.pads[index];
+            this.#emitMidi({ type: 'noteon', note, velocity });
+
+            this.#stopPadRepeat(index);
+            const repeatMs = this.#getNoteRepeatIntervalMs();
+            if (repeatMs) {
+                const timerId = setInterval(() => {
+                    if (activePointerId === null) {
+                        this.#stopPadRepeat(index);
+                        return;
+                    }
+                    const currentNote = this.model.map.pads[index];
+                    this.#emitMidi({ type: 'noteoff', note: currentNote });
+                    this.#emitMidi({ type: 'noteon', note: currentNote, velocity });
+                }, repeatMs);
+                this.padRepeatTimers.set(index, timerId);
+            }
         };
 
         const triggerOff = (e) => {
             if (activePointerId !== null && (!e || e.pointerId === activePointerId)) {
                 activePointerId = null;
+                this.#stopPadRepeat(index);
                 this.surfaceView.setPadActive(index, false);
-                this.transport.send({
+                this.#emitMidi({
                     type: 'noteoff',
                     note: this.model.map.pads[index],
                 });

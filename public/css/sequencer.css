@@ -156,7 +156,8 @@
     gap: 3px;
 }
 
-#chordLoopBtn.active {
+#chordLoopBtn.active,
+#dawSyncBtn.active {
     border-color: var(--accent);
     color: var(--accent);
 }
@@ -208,6 +209,54 @@ body.single-tab-mode .pentagram-strip {
     display: block;
     width: 100%;
     height: auto;
+}
+
+.pentagram-measure .pentagram-playhead {
+    fill: rgba(0, 229, 255, 0.14);
+    stroke: #00e5ff;
+    stroke-width: 1.2;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.pentagram-measure.is-playing .pentagram-playhead {
+    opacity: 1;
+}
+
+.pentagram-measure .pentagram-label {
+    fill: #e4e4e7;
+}
+
+.pentagram-measure.is-playing .pentagram-label {
+    fill: #00e5ff;
+}
+
+.pentagram-measure .pentagram-note-fill {
+    fill: #e4e4e7;
+    stroke: #e4e4e7;
+}
+
+.pentagram-measure.is-playing .pentagram-note-fill {
+    fill: #00e5ff;
+    stroke: #00e5ff;
+}
+
+.pentagram-measure .pentagram-note-hollow {
+    fill: #141418;
+    stroke: #e4e4e7;
+}
+
+.pentagram-measure.is-playing .pentagram-note-hollow {
+    fill: #141418;
+    stroke: #00e5ff;
+}
+
+.pentagram-measure .pentagram-stem {
+    stroke: #e4e4e7;
+}
+
+.pentagram-measure.is-playing .pentagram-stem {
+    stroke: #00e5ff;
 }
 
 /* Enhanced Chord Cards Strip & Custom Scrollbar */

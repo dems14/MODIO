@@ -20,4 +20,8 @@ document.addEventListener('DOMContentLoaded', () => {
         chordView
     );
     controller.initialize();
+
+    if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
 });

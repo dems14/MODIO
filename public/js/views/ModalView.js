@@ -3,7 +3,9 @@ import { ControllerStateModel } from '../models/ControllerStateModel.js';
 const PRESETS_BY_TYPE = Object.freeze({
     knob: ['Cutoff', 'Resonance', 'Pan', 'Reverb', 'Delay', 'Drive', 'Attack', 'Release'],
     fader: ['Volume', 'Kick', 'Snare', 'Bass', 'Vocals', 'Synth', 'Drums', 'Master'],
+    switch: ['Mute', 'Solo', 'Bypass', 'Arm', 'Play', 'Stop', 'Loop', 'FX'],
     pad: ['Kick', 'Snare', 'Clap', 'Hi-Hat', 'Crash', 'Perc', 'FX', 'Loop'],
+    xy: ['Cutoff', 'Resonance', 'Dynamics', 'Expression', 'Reverb', 'Delay', 'Drive', 'Pan'],
 });
 
 export class ModalView {
@@ -17,7 +19,12 @@ export class ModalView {
         this.presetChipsEl = document.getElementById('presetChips');
         this.midiLabelEl = document.getElementById('modalMidiLabel');
         this.notePreviewBadge = document.getElementById('notePreviewBadge');
+        this.midiLearnBtn = document.getElementById('midiLearnBtn');
         this.midiInput = document.getElementById('modalMidiInput');
+        this.portsFieldsEl = document.getElementById('modalPortsFields');
+        this.outPortSelect = document.getElementById('modalOutPortSelect');
+        this.inPortSelect = document.getElementById('modalInPortSelect');
+        this.refreshPortsBtn = document.getElementById('modalRefreshPortsBtn');
         this.errorEl = document.getElementById('modalError');
         this.cancelBtn = document.getElementById('modalCancelBtn');
         this.confirmBtn = document.getElementById('modalConfirmBtn');
@@ -28,6 +35,8 @@ export class ModalView {
         this.activeResolver = null;
         this.activeMode = null;
         this.showNotePreview = false;
+        this.isMidiLearning = false;
+        this.onRefreshPorts = null;
 
         this.#bindInternalEvents();
     }
@@ -48,6 +57,14 @@ export class ModalView {
         this.clearNameBtn?.addEventListener('click', () => {
             this.nameInput.value = '';
             this.nameInput.focus();
+        });
+
+        this.midiLearnBtn?.addEventListener('click', () => {
+            this.#setMidiLearning(!this.isMidiLearning);
+        });
+
+        this.refreshPortsBtn?.addEventListener('click', () => {
+            this.onRefreshPorts?.();
         });
 
         this.cancelBtn?.addEventListener('click', () => this.close(null));
@@ -79,6 +96,32 @@ export class ModalView {
                 : '';
     }
 
+    #setMidiLearning(isLearning) {
+        this.isMidiLearning = Boolean(isLearning);
+        if (!this.midiLearnBtn) return;
+        this.midiLearnBtn.classList.toggle('learning', this.isMidiLearning);
+        this.midiLearnBtn.textContent = this.isMidiLearning ? 'Listening...' : 'MIDI Learn';
+    }
+
+    feedMidiLearn(msg) {
+        if (!this.isMidiLearning || this.activeMode !== 'edit') return false;
+        if (this.showNotePreview) {
+            if (msg.type === 'noteon' && (msg.velocity ?? 127) > 0 && typeof msg.note === 'number') {
+                this.midiInput.value = String(msg.note);
+                this.#updateNotePreview();
+                this.#setMidiLearning(false);
+                this.errorEl.classList.remove('visible');
+                return true;
+            }
+        } else if (msg.type === 'cc' && typeof msg.cc === 'number') {
+            this.midiInput.value = String(msg.cc);
+            this.#setMidiLearning(false);
+            this.errorEl.classList.remove('visible');
+            return true;
+        }
+        return false;
+    }
+
     #handleConfirm() {
         if (this.activeMode === 'edit') {
             const parsedMidi = parseInt(this.midiInput.value.trim(), 10);
@@ -102,6 +145,11 @@ export class ModalView {
                 return;
             }
             this.close(cleanValue);
+        } else if (this.activeMode === 'ports') {
+            this.close({
+                outPort: this.outPortSelect?.value || '',
+                inPort: this.inPortSelect?.value || '',
+            });
         } else {
             this.close(true);
         }
@@ -112,10 +160,12 @@ export class ModalView {
             this.activeResolver = resolve;
             this.activeMode = 'edit';
             this.showNotePreview = controlType === 'pad';
+            this.#setMidiLearning(false);
 
             this.titleEl.textContent = title;
             this.messageEl.style.display = 'none';
             this.fieldsEl.style.display = 'flex';
+            if (this.portsFieldsEl) this.portsFieldsEl.style.display = 'none';
             this.errorEl.classList.remove('visible');
 
             if (this.nameLabelEl) this.nameLabelEl.textContent = 'Control Name';
@@ -151,16 +201,64 @@ export class ModalView {
         });
     }
 
+    openMidiPorts({ outputs = [], inputs = [], activeOut = '', activeIn = '', onRefresh = null } = {}) {
+        return new Promise((resolve) => {
+            this.activeResolver = resolve;
+            this.activeMode = 'ports';
+            this.showNotePreview = false;
+            this.onRefreshPorts = onRefresh;
+            this.#setMidiLearning(false);
+
+            this.titleEl.textContent = 'MIDI Ports';
+            this.messageEl.textContent = 'Select virtual or hardware MIDI ports bridged to your DAW.';
+            this.messageEl.style.display = 'block';
+            this.fieldsEl.style.display = 'none';
+            if (this.portsFieldsEl) this.portsFieldsEl.style.display = 'flex';
+            this.errorEl.classList.remove('visible');
+
+            this.updateMidiPortOptions({ outputs, inputs, activeOut, activeIn });
+
+            this.cancelBtn.style.display = 'inline-block';
+            this.confirmBtn.textContent = 'Apply Ports';
+            this.confirmBtn.className = 'btn-modal btn-primary';
+
+            this.backdrop.scrollTop = 0;
+            this.backdrop.classList.add('open');
+            this.backdrop.setAttribute('aria-hidden', 'false');
+        });
+    }
+
+    updateMidiPortOptions({ outputs = [], inputs = [], activeOut = '', activeIn = '' } = {}) {
+        const fillSelect = (selectEl, items, current) => {
+            if (!selectEl) return;
+            selectEl.innerHTML = '';
+            const list = items.length ? items : [current || '(No MIDI ports detected)'];
+            list.forEach((portName) => {
+                const opt = document.createElement('option');
+                opt.value = items.length ? portName : '';
+                opt.textContent = portName;
+                selectEl.appendChild(opt);
+            });
+            if (current && items.includes(current)) {
+                selectEl.value = current;
+            }
+        };
+        fillSelect(this.outPortSelect, outputs, activeOut);
+        fillSelect(this.inPortSelect, inputs, activeIn);
+    }
+
     openConfirm({ title, message, confirmText = 'Confirm', isDanger = false }) {
         return new Promise((resolve) => {
             this.activeResolver = resolve;
             this.activeMode = 'confirm';
             this.showNotePreview = false;
+            this.#setMidiLearning(false);
 
             this.titleEl.textContent = title;
             this.messageEl.textContent = message;
             this.messageEl.style.display = 'block';
             this.fieldsEl.style.display = 'none';
+            if (this.portsFieldsEl) this.portsFieldsEl.style.display = 'none';
             this.errorEl.classList.remove('visible');
 
             this.cancelBtn.style.display = 'inline-block';
@@ -185,11 +283,13 @@ export class ModalView {
             this.activeResolver = resolve;
             this.activeMode = 'prompt';
             this.showNotePreview = false;
+            this.#setMidiLearning(false);
 
             this.titleEl.textContent = title;
             this.messageEl.textContent = message;
             this.messageEl.style.display = message ? 'block' : 'none';
             this.fieldsEl.style.display = 'flex';
+            if (this.portsFieldsEl) this.portsFieldsEl.style.display = 'none';
             this.errorEl.classList.remove('visible');
 
             if (this.nameLabelEl) this.nameLabelEl.textContent = label;
@@ -213,6 +313,9 @@ export class ModalView {
     }
 
     close(result = null) {
+        this.#setMidiLearning(false);
+        this.onRefreshPorts = null;
+        if (this.portsFieldsEl) this.portsFieldsEl.style.display = 'none';
         if (document.activeElement) document.activeElement.blur();
         this.backdrop.classList.remove('open');
         this.backdrop.setAttribute('aria-hidden', 'true');

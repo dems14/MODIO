@@ -7,6 +7,8 @@ export class ChordSequencerView {
         this.progressionInput = document.getElementById('chordProgressionInput');
         this.sheetFileInput = document.getElementById('sheetFileInput');
         this.exportBtn = document.getElementById('sheetExportBtn');
+        this.midiExportBtn = document.getElementById('midiExportBtn');
+        this.dawSyncBtn = document.getElementById('dawSyncBtn');
         this.bpmInput = document.getElementById('chordBpmInput');
         this.beatsPerBarInput = document.getElementById('timeSigNumerator');
         this.beatUnitSelect = document.getElementById('timeSigDenominator');
@@ -25,6 +27,8 @@ export class ChordSequencerView {
         this.cardElements = [];
         this.lastRenderedChords = [];
         this.lastActiveIndex = -1;
+        this.pentagramMeta = { barsPerRow: 4, systemHeight: 164 };
+        this.activeMeasureEl = null;
         this.onCardSelect = null;
 
         this.#populateStyleOptions();
@@ -158,21 +162,45 @@ export class ChordSequencerView {
             containerWidth: this.pentagramContainer.clientWidth,
         });
 
+        this.pentagramMeta = { barsPerRow, systemHeight };
         this.pentagramContainer.innerHTML = svg;
+        this.activeMeasureEl = activeIndex >= 0
+            ? this.pentagramContainer.querySelector(`.pentagram-measure[data-step="${activeIndex}"]`)
+            : null;
 
         if (autoScroll && activeIndex >= 0) {
-            const activeRow = Math.floor(activeIndex / barsPerRow);
-            const targetTop = Math.max(
-                0,
-                activeRow * systemHeight - this.pentagramContainer.clientHeight / 2 + systemHeight / 2
-            );
-            this.pentagramContainer.scrollTo({ top: targetTop, behavior: 'smooth' });
+            this.#scrollPentagramToStep(activeIndex);
         }
+    }
+
+    #scrollPentagramToStep(activeIndex) {
+        if (!this.pentagramContainer || activeIndex < 0) return;
+        const { barsPerRow, systemHeight } = this.pentagramMeta;
+        const activeRow = Math.floor(activeIndex / Math.max(1, barsPerRow));
+        const targetTop = Math.max(
+            0,
+            activeRow * systemHeight - this.pentagramContainer.clientHeight / 2 + systemHeight / 2
+        );
+        this.pentagramContainer.scrollTo({ top: targetTop, behavior: 'smooth' });
     }
 
     highlightStep(activeIndex) {
         this.lastActiveIndex = activeIndex;
-        this.renderPentagram(this.lastRenderedChords, activeIndex, true);
+
+        if (this.activeMeasureEl) {
+            this.activeMeasureEl.classList.remove('is-playing');
+            this.activeMeasureEl = null;
+        }
+        if (this.pentagramContainer && activeIndex >= 0) {
+            const nextMeasure = this.pentagramContainer.querySelector(
+                `.pentagram-measure[data-step="${activeIndex}"]`
+            );
+            if (nextMeasure) {
+                nextMeasure.classList.add('is-playing');
+                this.activeMeasureEl = nextMeasure;
+            }
+            this.#scrollPentagramToStep(activeIndex);
+        }
 
         let activeCardEl = null;
         this.cardElements.forEach((el, idx) => {
@@ -238,5 +266,11 @@ export class ChordSequencerView {
     setLoopState(isLooping) {
         this.loopToggleBtn.classList.toggle('active', isLooping);
         this.loopToggleBtn.textContent = isLooping ? 'Loop: ON' : 'Loop: OFF';
+    }
+
+    setDawSyncState(isSynced) {
+        if (!this.dawSyncBtn) return;
+        this.dawSyncBtn.classList.toggle('active', isSynced);
+        this.dawSyncBtn.textContent = isSynced ? 'DAW Sync: ON' : 'DAW Sync: OFF';
     }
 }
