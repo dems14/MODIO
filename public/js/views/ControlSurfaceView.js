@@ -1,13 +1,21 @@
 import { ControllerStateModel } from '../models/ControllerStateModel.js';
+import { PitchModWheelsComponent } from './PitchModWheelsComponent.js';
+import { AccordionManager } from '../services/AccordionManager.js';
 
 const MPC_PAD_ORDER = Object.freeze([12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3]);
 
 export class ControlSurfaceView {
     constructor() {
+        this.statusPill = document.getElementById('statusPill');
         this.statusDot = document.getElementById('statusDot');
         this.statusText = document.getElementById('statusText');
         this.bankSelect = document.getElementById('bankSelect');
+        this.bankDropdownBtn = document.getElementById('bankDropdownBtn');
+        this.bankDropdownLabel = document.getElementById('bankDropdownLabel');
+        this.bankDropdownMenu = document.getElementById('bankDropdownMenu');
         this.saveBankBtn = document.getElementById('saveBankBtn');
+        this.bankMoreBtn = document.getElementById('bankMoreBtn');
+        this.bankMoreMenu = document.getElementById('bankMoreMenu');
         this.deleteBankBtn = document.getElementById('deleteBankBtn');
         this.exportBanksBtn = document.getElementById('exportBanksBtn');
         this.importBanksInput = document.getElementById('importBanksInput');
@@ -16,15 +24,36 @@ export class ControlSurfaceView {
         this.panicBtn = document.getElementById('panicBtn');
         this.sustainBtn = document.getElementById('sustainBtn');
         this.editModeBtn = document.getElementById('editModeBtn');
+        this.editBtnLabel = this.editModeBtn?.querySelector('.edit-btn-label') || null;
         this.resetMapBtn = document.getElementById('resetMapBtn');
         this.channelSelect = document.getElementById('midiChannel');
+        this.channelDropdownBtn = document.getElementById('channelDropdownBtn');
+        this.channelDropdownLabel = document.getElementById('channelDropdownLabel');
+        this.channelDropdownMenu = document.getElementById('channelDropdownMenu');
+        this.routingDrawer = document.getElementById('routingAccordionDrawer');
+        this.routingToggleBtn = document.getElementById('routingAccordionToggle');
+        this.routingSummaryEl = document.getElementById('routingAccordionSummary');
+        this.globalSetupDrawer = document.getElementById('globalSetupDrawer');
+        this.globalSetupToggleBtn = document.getElementById('globalSetupToggle');
+        this.globalSetupSummaryEl = document.getElementById('globalSetupSummary');
+        this.globalSynthBadge = document.getElementById('globalSynthBadge');
+        this.globalSustainBadge = document.getElementById('globalSustainBadge');
+        this.activeBankLabel = 'Default';
+        this.activeChannelDisplay = '1';
         this.fullscreenBtn = document.getElementById('fullscreenBtn');
+        this.fullscreenToast = document.getElementById('fullscreenToast');
+        this.toastIconEl = document.getElementById('toastIcon');
+        this.toastMessageEl = document.getElementById('toastMessage');
+        this.fsToastTimer = null;
+        this.isMidiConnected = false;
+        this.lastStatusLabel = 'Disconnected';
 
         this.tabButtons = Array.from(document.querySelectorAll('.tab-btn'));
         this.chordPanel = document.getElementById('chordPanel');
         this.mainWorkspace = document.getElementById('mainWorkspace');
         this.controlsSection = document.getElementById('controlsSection');
         this.padsSection = document.getElementById('padsSection');
+        this.mcuPanel = document.getElementById('mcuPanel');
 
         this.knobsContainer = document.getElementById('knobsContainer');
         this.fadersContainer = document.getElementById('fadersContainer');
@@ -33,17 +62,11 @@ export class ControlSurfaceView {
         this.padVelModeBtn = document.getElementById('padVelModeBtn');
         this.noteRepeatSelect = document.getElementById('noteRepeatSelect');
 
-        this.pitchTrack = document.getElementById('pitchTrack');
-        this.pitchFill = document.getElementById('pitchFill');
-        this.pitchThumb = document.getElementById('pitchThumb');
-        this.pitchValDisplay = document.getElementById('pitchValDisplay');
-
-        this.modUnit = document.getElementById('modUnit');
-        this.modTrack = document.getElementById('modTrack');
-        this.modFill = document.getElementById('modFill');
-        this.modThumb = document.getElementById('modThumb');
-        this.modValDisplay = document.getElementById('modValDisplay');
-        this.modLabel = document.getElementById('modLabel');
+        this.workspaceScrollShell = document.getElementById('workspaceScrollShell');
+        this.pitchModInstances = [
+            new PitchModWheelsComponent(document.getElementById('controlsPitchModSlot'), { variant: 'full' }),
+            new PitchModWheelsComponent(document.getElementById('padsPitchModSlot'), { variant: 'docked' }),
+        ];
 
         this.xyPad = document.getElementById('xyPad');
         this.xyDot = document.getElementById('xyDot');
@@ -59,21 +82,276 @@ export class ControlSurfaceView {
         this.faderElements = [];
         this.switchElements = [];
         this.padElements = new Array(16);
+
+        this.#bindOverflowMenu();
+        this.#bindCustomDropdowns();
+        this.#bindRoutingAccordion();
+        this.#bindFullscreenIndicator();
+        this.#bindStatusToast();
     }
 
-    renderChannelOptions() {
+    #bindRoutingAccordion() {
+        if (this.globalSetupDrawer && this.globalSetupToggleBtn) {
+            AccordionManager.register('global-setup', {
+                setOpen: (open) => {
+                    this.globalSetupDrawer.classList.toggle('collapsed', !open);
+                    this.globalSetupToggleBtn.setAttribute('aria-expanded', String(open));
+                },
+                isOpen: () => !this.globalSetupDrawer.classList.contains('collapsed'),
+            });
+
+            this.globalSetupToggleBtn.addEventListener('click', () => {
+                AccordionManager.toggle('global-setup');
+            });
+        }
+
+        if (!this.routingDrawer || !this.routingToggleBtn) return;
+
+        const setOpen = (open) => {
+            this.routingDrawer.classList.toggle('collapsed', !open);
+            this.routingToggleBtn.setAttribute('aria-expanded', String(open));
+        };
+
+        AccordionManager.register('midi-routing', {
+            parentId: 'global-setup',
+            setOpen,
+            isOpen: () => !this.routingDrawer.classList.contains('collapsed'),
+        });
+
+        this.routingToggleBtn.addEventListener('click', () => {
+            AccordionManager.toggle('midi-routing');
+        });
+    }
+
+    #updateGlobalSetupSummary() {
+        if (this.globalSetupSummaryEl) {
+            this.globalSetupSummaryEl.textContent = `${this.activeBankLabel} • Ch ${this.activeChannelDisplay}`;
+        }
+    }
+
+    #bindCustomDropdowns() {
+        const dropdowns = [
+            { btn: this.bankDropdownBtn, menu: this.bankDropdownMenu },
+            { btn: this.channelDropdownBtn, menu: this.channelDropdownMenu },
+        ].filter((d) => d.btn && d.menu);
+
+        const closeAll = (exceptMenu = null) => {
+            dropdowns.forEach(({ btn, menu }) => {
+                if (menu === exceptMenu) return;
+                menu.classList.remove('open');
+                menu.setAttribute('aria-hidden', 'true');
+                btn.setAttribute('aria-expanded', 'false');
+            });
+        };
+
+        dropdowns.forEach(({ btn, menu }) => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const willOpen = !menu.classList.contains('open');
+                closeAll(menu);
+                if (this.bankMoreMenu?.classList.contains('open')) {
+                    this.bankMoreMenu.classList.remove('open');
+                    this.bankMoreMenu.setAttribute('aria-hidden', 'true');
+                    this.bankMoreBtn?.setAttribute('aria-expanded', 'false');
+                }
+                menu.classList.toggle('open', willOpen);
+                menu.setAttribute('aria-hidden', String(!willOpen));
+                btn.setAttribute('aria-expanded', String(willOpen));
+            });
+        });
+
+        document.addEventListener('click', (e) => {
+            const clickedInside = dropdowns.some(
+                ({ btn, menu }) => btn.contains(e.target) || menu.contains(e.target)
+            );
+            if (!clickedInside) closeAll();
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') closeAll();
+        });
+
+        this._closeCustomDropdowns = closeAll;
+    }
+
+    #renderCustomMenuItems(menuEl, items, activeValue, onSelect) {
+        if (!menuEl) return;
+        menuEl.innerHTML = '';
+        items.forEach(({ value, label }) => {
+            const isSelected = String(value) === String(activeValue);
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = `custom-select-option${isSelected ? ' selected' : ''}`;
+            item.setAttribute('role', 'option');
+            item.setAttribute('aria-selected', String(isSelected));
+
+            const labelSpan = document.createElement('span');
+            labelSpan.textContent = label;
+            item.appendChild(labelSpan);
+
+            const checkWrap = document.createElement('span');
+            checkWrap.className = 'custom-select-check';
+            checkWrap.innerHTML =
+                '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+            item.appendChild(checkWrap);
+
+            item.addEventListener('click', () => {
+                onSelect(String(value), label);
+                this._closeCustomDropdowns?.();
+            });
+            menuEl.appendChild(item);
+        });
+    }
+
+    #bindStatusToast() {
+        this.statusPill?.addEventListener('click', () => {
+            if (this.isMidiConnected) {
+                this.showToast(`MIDI Status: ${this.lastStatusLabel}`, { variant: 'success', durationMs: 2200 });
+            } else {
+                this.showToast('Disconnected — tap MIDI Ports to connect', { variant: 'danger', durationMs: 2400 });
+            }
+        });
+    }
+
+    showToast(message, { variant = 'info', durationMs = 2300 } = {}) {
+        if (!this.fullscreenToast) return;
+        if (this.fsToastTimer) {
+            clearTimeout(this.fsToastTimer);
+            this.fsToastTimer = null;
+        }
+
+        const icons = {
+            info: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>',
+            success: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="8.5 12.5 11 15 16 9.5"></polyline></svg>',
+            danger: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>',
+        };
+
+        if (this.toastIconEl) this.toastIconEl.innerHTML = icons[variant] || icons.info;
+        if (this.toastMessageEl) this.toastMessageEl.textContent = message;
+
+        this.fullscreenToast.classList.remove('toast-info', 'toast-success', 'toast-danger');
+        this.fullscreenToast.classList.add(`toast-${variant}`, 'visible');
+        this.fullscreenToast.setAttribute('aria-hidden', 'false');
+
+        this.fsToastTimer = setTimeout(() => this.hideToast(), durationMs);
+    }
+
+    hideToast() {
+        if (this.fsToastTimer) {
+            clearTimeout(this.fsToastTimer);
+            this.fsToastTimer = null;
+        }
+        if (this.fullscreenToast) {
+            this.fullscreenToast.classList.remove('visible');
+            this.fullscreenToast.setAttribute('aria-hidden', 'true');
+        }
+    }
+
+    #bindFullscreenIndicator() {
+        if (!this.fullscreenBtn) return;
+        const TOAST_SEEN_KEY = 'wifi_midi_fs_toast_seen_v1';
+
+        const showToastOnce = () => {
+            try {
+                if (localStorage.getItem(TOAST_SEEN_KEY) === '1') return;
+                localStorage.setItem(TOAST_SEEN_KEY, '1');
+            } catch {
+                // Ignore storage errors in restricted browsing modes
+            }
+            this.showToast('Fullscreen active — tap MODIO logo to exit', { variant: 'info', durationMs: 2500 });
+        };
+
+        const sync = () => {
+            const isFs = Boolean(document.fullscreenElement);
+            this.fullscreenBtn.classList.toggle('is-fullscreen', isFs);
+            this.fullscreenBtn.setAttribute('aria-pressed', String(isFs));
+            if (isFs) {
+                showToastOnce();
+            } else {
+                this.hideToast();
+            }
+        };
+        document.addEventListener('fullscreenchange', sync);
+        sync();
+    }
+
+    #bindOverflowMenu() {
+        if (!this.bankMoreBtn || !this.bankMoreMenu) return;
+
+        const closeMenu = () => {
+            this.bankMoreMenu.classList.remove('open');
+            this.bankMoreMenu.setAttribute('aria-hidden', 'true');
+            this.bankMoreBtn.setAttribute('aria-expanded', 'false');
+        };
+
+        this.bankMoreBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const willOpen = !this.bankMoreMenu.classList.contains('open');
+            this.bankMoreMenu.classList.toggle('open', willOpen);
+            this.bankMoreMenu.setAttribute('aria-hidden', String(!willOpen));
+            this.bankMoreBtn.setAttribute('aria-expanded', String(willOpen));
+        });
+
+        this.bankMoreMenu.addEventListener('click', () => {
+            closeMenu();
+        });
+
+        document.addEventListener('click', (e) => {
+            if (!this.bankMoreMenu.classList.contains('open')) return;
+            if (!this.bankMoreMenu.contains(e.target) && !this.bankMoreBtn.contains(e.target)) {
+                closeMenu();
+            }
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && this.bankMoreMenu.classList.contains('open')) {
+                closeMenu();
+            }
+        });
+    }
+
+    renderChannelOptions(selectedChannel = 0) {
         this.channelSelect.innerHTML = '';
+        const items = [];
         for (let ch = 0; ch < 16; ch++) {
             const option = document.createElement('option');
             option.value = String(ch);
             option.textContent = String(ch + 1);
             this.channelSelect.appendChild(option);
+            items.push({ value: String(ch), label: `Ch ${ch + 1}` });
         }
+        this.syncChannelDisplay(selectedChannel, items);
+    }
+
+    syncChannelDisplay(channelIndex, cachedItems = null) {
+        const val = String(channelIndex);
+        this.channelSelect.value = val;
+        this.activeChannelDisplay = String(Number(val) + 1);
+        if (this.channelDropdownLabel) {
+            this.channelDropdownLabel.textContent = this.activeChannelDisplay;
+        }
+        if (this.routingSummaryEl) {
+            this.routingSummaryEl.textContent = `Ports • Ch ${this.activeChannelDisplay}`;
+        }
+        this.#updateGlobalSetupSummary();
+        const items = cachedItems || Array.from({ length: 16 }, (_, ch) => ({
+            value: String(ch),
+            label: `Ch ${ch + 1}`,
+        }));
+        this.#renderCustomMenuItems(this.channelDropdownMenu, items, val, (chosenVal) => {
+            this.channelSelect.value = chosenVal;
+            this.syncChannelDisplay(chosenVal, items);
+            this.channelSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        });
     }
 
     setConnectionStatus(isConnected, label) {
-        this.statusDot.classList.toggle('connected', isConnected);
-        this.statusText.textContent = label;
+        this.isMidiConnected = Boolean(isConnected);
+        this.lastStatusLabel = label || (isConnected ? 'Connected' : 'Disconnected');
+        this.statusDot.classList.toggle('connected', this.isMidiConnected);
+        this.statusPill?.classList.toggle('is-connected', this.isMidiConnected);
+        this.statusPill?.setAttribute('aria-label', `MIDI Status: ${this.lastStatusLabel}`);
+        this.statusText.textContent = this.lastStatusLabel;
     }
 
     setActiveTab(tabName) {
@@ -81,31 +359,36 @@ export class ControlSurfaceView {
             btn.classList.toggle('active', btn.dataset.tab === tabName);
         });
 
-        const isSingleTab = tabName !== 'all';
+        const isSingleTab = true;
         document.body.classList.toggle('single-tab-mode', isSingleTab);
         document.body.classList.toggle('controls-tab-mode', tabName === 'controls');
 
-        const showChords = tabName === 'all' || tabName === 'chords';
-        const showControls = tabName === 'all' || tabName === 'controls';
-        const showPads = tabName === 'all' || tabName === 'pads';
+        const showChords = tabName === 'chords';
+        const showControls = tabName === 'controls';
+        const showPads = tabName === 'pads';
+        const showMcu = tabName === 'mcu';
 
         this.chordPanel.classList.toggle('tab-hidden', !showChords);
         this.controlsSection.classList.toggle('tab-hidden', !showControls);
         (this.padsSection || this.padsContainer).classList.toggle('tab-hidden', !showPads);
         this.mainWorkspace.classList.toggle('tab-hidden', !showControls && !showPads);
+        this.mcuPanel?.classList.toggle('tab-hidden', !showMcu);
 
         this.refreshAllMarquees();
     }
 
     setPreviewSynthState(isEnabled) {
         if (!this.previewSynthBtn) return;
-        this.previewSynthBtn.classList.toggle('sustain-active', isEnabled);
-        this.previewSynthBtn.textContent = isEnabled ? '🔊 Synth: ON' : '🔊 Synth: OFF';
+        this.previewSynthBtn.classList.toggle('is-on', isEnabled);
+        this.previewSynthBtn.setAttribute('aria-pressed', String(isEnabled));
+        this.globalSynthBadge?.classList.toggle('tab-hidden', !isEnabled);
     }
 
     setSustainState(isOn) {
+        this.sustainBtn.classList.toggle('is-on', isOn);
         this.sustainBtn.classList.toggle('sustain-active', isOn);
-        this.sustainBtn.textContent = isOn ? 'Sustain: ON' : 'Sustain: OFF';
+        this.sustainBtn.setAttribute('aria-pressed', String(isOn));
+        this.globalSustainBadge?.classList.toggle('tab-hidden', !isOn);
         if (!isOn) {
             this.clearAllSustainedPads();
         }
@@ -114,19 +397,38 @@ export class ControlSurfaceView {
     setEditMode(isEditMode) {
         document.body.classList.toggle('edit-mode', isEditMode);
         this.editModeBtn.classList.toggle('edit-active', isEditMode);
-        this.editModeBtn.textContent = isEditMode ? 'Done Editing' : 'Edit Controls';
+        this.editModeBtn.setAttribute('aria-pressed', String(isEditMode));
+        if (this.editBtnLabel) {
+            this.editBtnLabel.textContent = isEditMode ? 'Done' : 'Edit';
+        } else {
+            this.editModeBtn.textContent = isEditMode ? 'Done' : 'Edit';
+        }
     }
 
     renderBankOptions(banks, activeBankId) {
         if (!this.bankSelect) return;
         this.bankSelect.innerHTML = '';
+        const items = [];
         banks.forEach((bank) => {
             const opt = document.createElement('option');
             opt.value = bank.id;
             opt.textContent = bank.name;
             this.bankSelect.appendChild(opt);
+            items.push({ value: bank.id, label: bank.name });
         });
         this.bankSelect.value = activeBankId;
+        const activeBank = banks.find((b) => b.id === activeBankId) || banks[0];
+        if (activeBank) {
+            this.activeBankLabel = activeBank.name;
+            if (this.bankDropdownLabel) this.bankDropdownLabel.textContent = activeBank.name;
+            this.#updateGlobalSetupSummary();
+        }
+        this.#renderCustomMenuItems(this.bankDropdownMenu, items, activeBankId, (chosenId, chosenName) => {
+            this.bankSelect.value = chosenId;
+            if (this.bankDropdownLabel) this.bankDropdownLabel.textContent = chosenName;
+            this.renderBankOptions(banks, chosenId);
+            this.bankSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        });
         if (this.deleteBankBtn) {
             this.deleteBankBtn.disabled = banks.length <= 1;
         }
@@ -139,31 +441,28 @@ export class ControlSurfaceView {
         this.padVelModeBtn.textContent = isDynamic ? 'Vel: Dynamic' : 'Vel: Fixed';
     }
 
+    bindPitchModEvents(callbacks) {
+        this.pitchModInstances.forEach((inst) => inst.bindEvents(callbacks));
+    }
+
+    isAnyPitchDragging() {
+        return this.pitchModInstances.some((inst) => inst.isPitchDragging);
+    }
+
+    isAnyModDragging() {
+        return this.pitchModInstances.some((inst) => inst.isModDragging);
+    }
+
+    clearPitchModPointers() {
+        this.pitchModInstances.forEach((inst) => inst.clearActivePointers());
+    }
+
     updatePitchBend(value) {
-        const clamped = Math.max(0, Math.min(16383, value));
-        const pct = (clamped / 16383) * 100;
-        const centered = Math.round(((clamped - 8192) / 8192) * 100);
-        if (this.pitchThumb) this.pitchThumb.style.bottom = `${pct}%`;
-        if (this.pitchFill) {
-            if (pct >= 50) {
-                this.pitchFill.style.bottom = '50%';
-                this.pitchFill.style.height = `${pct - 50}%`;
-            } else {
-                this.pitchFill.style.bottom = `${pct}%`;
-                this.pitchFill.style.height = `${50 - pct}%`;
-            }
-        }
-        if (this.pitchValDisplay) {
-            this.pitchValDisplay.textContent = centered > 0 ? `+${centered}` : String(centered);
-        }
+        this.pitchModInstances.forEach((inst) => inst.updatePitch(value));
     }
 
     updateModWheel(value) {
-        const clamped = Math.max(0, Math.min(127, value));
-        const pct = (clamped / 127) * 100;
-        if (this.modFill) this.modFill.style.height = `${pct}%`;
-        if (this.modThumb) this.modThumb.style.bottom = `${pct}%`;
-        if (this.modValDisplay) this.modValDisplay.textContent = String(clamped);
+        this.pitchModInstances.forEach((inst) => inst.updateMod(value));
     }
 
     updateXyPad(x, y) {
@@ -186,9 +485,7 @@ export class ControlSurfaceView {
     }
 
     updateModMeta(mod) {
-        if (this.modLabel) {
-            this.modLabel.textContent = `${mod.name} CC${mod.cc}`;
-        }
+        this.pitchModInstances.forEach((inst) => inst.updateModMeta(mod));
     }
 
     renderSurface(model, handlers) {

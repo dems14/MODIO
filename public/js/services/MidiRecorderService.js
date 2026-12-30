@@ -33,6 +33,7 @@ export class MidiRecorderService {
         this.metronomeTimerId = null;
         this.metronomeBeatIndex = 0;
         this.audioCtx = null;
+        this.lastRecordedTakeSummary = null;
     }
 
     toggle(forceState) {
@@ -360,7 +361,14 @@ export class MidiRecorderService {
             beatUnit: this.chordModel.beatUnit,
         });
 
-        this.onTakeComplete?.();
+        this.lastRecordedTakeSummary = this.#buildTakeSummary({
+            mode: 'freetime',
+            bpm: initialBpm,
+            barCount: timelineSteps.length,
+            events: sortedEvents,
+        });
+
+        this.onTakeComplete?.(this.lastRecordedTakeSummary);
     }
 
     #finalizeRealtimeRecording() {
@@ -449,7 +457,33 @@ export class MidiRecorderService {
             beatUnit: this.chordModel.beatUnit,
         });
 
-        this.onTakeComplete?.();
+        const sortedEvents = [...this.realtimeRecordedEvents].sort((a, b) => a.startMs - b.startMs);
+        this.lastRecordedTakeSummary = this.#buildTakeSummary({
+            mode: 'realtime',
+            bpm: this.chordModel.bpm,
+            barCount: timelineSteps.length,
+            events: sortedEvents,
+        });
+
+        this.onTakeComplete?.(this.lastRecordedTakeSummary);
+    }
+
+    #buildTakeSummary({ mode, bpm, barCount, events }) {
+        return {
+            mode,
+            bpm,
+            beatsPerBar: this.chordModel.beatsPerBar,
+            beatUnit: this.chordModel.beatUnit,
+            barCount,
+            eventCount: events.length,
+            events: events.slice(0, 240).map((e) => ({
+                note: ControllerStateModel.formatNoteName(e.midi),
+                midi: e.midi,
+                startMs: Math.round(e.startMs),
+                durationMs: Math.round(e.durationMs),
+                velocity: e.velocity,
+            })),
+        };
     }
 
     #commitRecordedChord() {
@@ -470,7 +504,30 @@ export class MidiRecorderService {
             nextText = `${currentText} | ${noteToken} |`;
         }
 
+        const prevEvents =
+            this.lastRecordedTakeSummary?.mode === 'step' && Array.isArray(this.lastRecordedTakeSummary.events)
+                ? this.lastRecordedTakeSummary.events
+                : [];
+        const stepStartMs = Math.round(prevEvents.length ? (prevEvents[prevEvents.length - 1].startMs + 500) : 0);
+        const newEvents = sortedNotes.map((midi) => ({
+            note: ControllerStateModel.formatNoteName(midi),
+            midi,
+            startMs: stepStartMs,
+            durationMs: 500,
+            velocity: 100,
+        }));
+        const allEvents = [...prevEvents, ...newEvents].slice(-240);
+
         this.chordModel.updateSettings({ progressionText: nextText });
-        this.onStepChordCommitted?.(nextText, this.chordModel.parsedChords.length - 1);
+        this.lastRecordedTakeSummary = {
+            mode: 'step',
+            bpm: this.chordModel.bpm,
+            beatsPerBar: this.chordModel.beatsPerBar,
+            beatUnit: this.chordModel.beatUnit,
+            barCount: this.chordModel.parsedChords.length,
+            eventCount: allEvents.length,
+            events: allEvents,
+        };
+        this.onStepChordCommitted?.(nextText, this.chordModel.parsedChords.length - 1, this.lastRecordedTakeSummary);
     }
 }

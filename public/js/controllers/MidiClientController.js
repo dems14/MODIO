@@ -10,22 +10,22 @@ import { TouchGestureHandler } from '../services/TouchGestureHandler.js';
 const PIN_STORAGE_KEY = 'wifi_midi_pairing_pin_v1';
 
 export class MidiClientController {
-    constructor(model, surfaceView, modalView, chordModel, chordView) {
+    constructor(model, surfaceView, modalView, chordModel, chordView, mcuView = null) {
         this.model = model;
         this.surfaceView = surfaceView;
         this.modalView = modalView;
         this.chordModel = chordModel;
         this.chordView = chordView;
+        this.mcuView = mcuView;
 
         this.activeKnobPointers = new Array(8).fill(null);
         this.activeFaderPointers = new Array(8).fill(null);
-        this.activePitchPointer = null;
-        this.activeModPointer = null;
         this.activeXyPointer = null;
         this.padRepeatTimers = new Map();
         this.dawSyncEnabled = false;
         this.isPromptingPin = false;
         this.wakeLockSentinel = null;
+        this.aiUndoSnapshot = null;
         this.previewSynth = new WebAudioSynthService();
         this.lastMidiStatus = {
             connected: false,
@@ -58,10 +58,14 @@ export class MidiClientController {
             onRecordingStateChange: (isRecording) => this.chordView.setRecordingState(isRecording),
             onTapBarStateChange: (armed, count) => this.chordView.setTapBarState(armed, count),
             onTapBarFlash: (count) => this.chordView.flashTapBar(count),
-            onTakeComplete: () => this.chordView.syncFromModel(this.chordModel),
-            onStepChordCommitted: (nextText, activeIdx) => {
+            onTakeComplete: (summary) => {
+                this.chordView.syncFromModel(this.chordModel);
+                if (summary) this.chordView.setAiRecordingAvailable(summary);
+            },
+            onStepChordCommitted: (nextText, activeIdx, summary) => {
                 this.chordView.progressionInput.value = nextText;
                 this.chordView.renderChordCards(this.chordModel.parsedChords, activeIdx);
+                if (summary) this.chordView.setAiRecordingAvailable(summary);
             },
         });
 
@@ -69,16 +73,15 @@ export class MidiClientController {
             onTwoFingerStart: () => {
                 this.activeKnobPointers.fill(null);
                 this.activeFaderPointers.fill(null);
-                this.activePitchPointer = null;
-                this.activeModPointer = null;
                 this.activeXyPointer = null;
+                this.surfaceView.clearPitchModPointers();
+                this.mcuView?.clearActivePointers();
             },
         });
     }
 
     initialize() {
-        this.surfaceView.renderChannelOptions();
-        this.surfaceView.channelSelect.value = String(this.model.midiChannel);
+        this.surfaceView.renderChannelOptions(this.model.midiChannel);
         this.surfaceView.renderBankOptions(this.model.banks, this.model.activeBankId);
         this.surfaceView.setPadVelocityMode(this.model.padVelocityMode);
 
@@ -87,6 +90,7 @@ export class MidiClientController {
         this.#bindExpressionEvents();
         this.#bindPadToolbarEvents();
         this.#bindChordSequencerEvents();
+        this.mcuView?.initialize((action) => this.transport.send(action));
         this.touchHandler.bind();
 
         this.chordView.syncFromModel(this.chordModel);
@@ -137,7 +141,11 @@ export class MidiClientController {
                 const selectedTab = btn.dataset.tab;
                 this.model.setActiveTab(selectedTab);
                 this.surfaceView.setActiveTab(selectedTab);
-                window.scrollTo(0, 0);
+                if (this.surfaceView.workspaceScrollShell) {
+                    this.surfaceView.workspaceScrollShell.scrollTop = 0;
+                } else {
+                    window.scrollTo(0, 0);
+                }
             });
         });
     }
@@ -307,6 +315,8 @@ export class MidiClientController {
                     octave: this.chordView.octaveSelect.value,
                     style: this.chordView.styleSelect?.value,
                     humanize: this.chordView.humanizeInput?.value,
+                    strumMs: this.chordView.strumInput?.value,
+                    dynamicsCurve: this.chordView.dynamicsSelect?.value,
                 }),
             });
             this.chordView.renderChordCards(
@@ -339,6 +349,22 @@ export class MidiClientController {
         this.chordView.humanizeInput?.addEventListener('input', () =>
             refreshProgression({ humanize: this.chordView.humanizeInput.value })
         );
+        this.chordView.strumInput?.addEventListener('input', () =>
+            refreshProgression({ strumMs: this.chordView.strumInput.value })
+        );
+        this.chordView.dynamicsSelect?.addEventListener('change', () =>
+            refreshProgression({ dynamicsCurve: this.chordView.dynamicsSelect.value })
+        );
+
+        this.chordView.aiGenerateBtn?.addEventListener('click', () => this.#handleAiArrangeGenerate());
+        this.chordView.aiPromptInput?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                this.#handleAiArrangeGenerate();
+            }
+        });
+        this.chordView.aiApplyBtn?.addEventListener('click', () => this.#handleAiArrangeApply());
+        this.chordView.aiRevertBtn?.addEventListener('click', () => this.#handleAiArrangeRevert());
 
         this.chordView.sheetFileInput?.addEventListener('change', async (e) => {
             const file = e.target.files?.[0];
@@ -475,88 +501,31 @@ export class MidiClientController {
     }
 
     #bindExpressionEvents() {
-        const pitchTrack = this.surfaceView.pitchTrack;
-        if (pitchTrack) {
-            const updatePitchFromY = (clientY) => {
-                const rect = pitchTrack.getBoundingClientRect();
-                const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / Math.max(1, rect.height)));
-                const val = Math.round(ratio * 16383);
-                if (val !== this.model.pitchBendValue) {
-                    this.model.pitchBendValue = val;
-                    this.surfaceView.updatePitchBend(val);
-                    this.transport.send({ type: 'pitch', value: val });
+        this.surfaceView.bindPitchModEvents({
+            isEditMode: () => this.model.isEditMode,
+            onPitchChange: (val) => {
+                this.model.pitchBendValue = val;
+                this.surfaceView.updatePitchBend(val);
+                this.transport.send({ type: 'pitch', value: val });
+            },
+            onModChange: (val) => {
+                this.model.modWheelValue = val;
+                this.surfaceView.updateModWheel(val);
+                this.transport.send({ type: 'cc', cc: this.model.map.mod.cc, value: val });
+            },
+            onModEdit: async () => {
+                const res = await this.modalView.openEdit({
+                    title: 'Edit Mod Strip',
+                    currentName: this.model.map.mod.name,
+                    currentMidi: this.model.map.mod.cc,
+                    controlType: 'xy',
+                });
+                if (res) {
+                    this.model.updateControlConfig('mod', 0, res.name, res.midi);
+                    this.surfaceView.updateModMeta(this.model.map.mod);
                 }
-            };
-
-            pitchTrack.addEventListener('pointerdown', (e) => {
-                if (this.model.isEditMode || this.activePitchPointer !== null) return;
-                pitchTrack.setPointerCapture(e.pointerId);
-                this.activePitchPointer = e.pointerId;
-                updatePitchFromY(e.clientY);
-            });
-
-            pitchTrack.addEventListener('pointermove', (e) => {
-                if (this.activePitchPointer !== e.pointerId) return;
-                updatePitchFromY(e.clientY);
-            });
-
-            const springCenter = (e) => {
-                if (this.activePitchPointer !== e.pointerId) return;
-                this.activePitchPointer = null;
-                this.model.pitchBendValue = 8192;
-                this.surfaceView.updatePitchBend(8192);
-                this.transport.send({ type: 'pitch', value: 8192 });
-            };
-            pitchTrack.addEventListener('pointerup', springCenter);
-            pitchTrack.addEventListener('pointercancel', springCenter);
-        }
-
-        const modUnit = this.surfaceView.modUnit;
-        modUnit?.addEventListener('click', async () => {
-            if (!this.model.isEditMode) return;
-            const res = await this.modalView.openEdit({
-                title: 'Edit Mod Strip',
-                currentName: this.model.map.mod.name,
-                currentMidi: this.model.map.mod.cc,
-                controlType: 'xy',
-            });
-            if (res) {
-                this.model.updateControlConfig('mod', 0, res.name, res.midi);
-                this.surfaceView.updateModMeta(this.model.map.mod);
-            }
+            },
         });
-
-        const modTrack = this.surfaceView.modTrack;
-        if (modTrack) {
-            const updateModFromY = (clientY) => {
-                const rect = modTrack.getBoundingClientRect();
-                const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / Math.max(1, rect.height)));
-                const val = Math.round(ratio * 127);
-                if (val !== this.model.modWheelValue) {
-                    this.model.modWheelValue = val;
-                    this.surfaceView.updateModWheel(val);
-                    this.transport.send({ type: 'cc', cc: this.model.map.mod.cc, value: val });
-                }
-            };
-
-            modTrack.addEventListener('pointerdown', (e) => {
-                if (this.model.isEditMode || this.activeModPointer !== null) return;
-                modTrack.setPointerCapture(e.pointerId);
-                this.activeModPointer = e.pointerId;
-                updateModFromY(e.clientY);
-            });
-
-            modTrack.addEventListener('pointermove', (e) => {
-                if (this.activeModPointer !== e.pointerId) return;
-                updateModFromY(e.clientY);
-            });
-
-            const releaseMod = (e) => {
-                if (this.activeModPointer === e.pointerId) this.activeModPointer = null;
-            };
-            modTrack.addEventListener('pointerup', releaseMod);
-            modTrack.addEventListener('pointercancel', releaseMod);
-        }
 
         const xyPad = this.surfaceView.xyPad;
         if (xyPad) {
@@ -624,6 +593,87 @@ export class MidiClientController {
         });
     }
 
+    async #handleAiArrangeGenerate() {
+        const ctx = this.chordView.getAiRequestContext();
+        const hasAnyInput = Boolean(
+            ctx.currentNotation.trim() ||
+            ctx.recordedMidiSummary ||
+            ctx.audioData ||
+            ctx.userPrompt
+        );
+        if (!hasAnyInput) {
+            this.chordView.showAiError('Select a context source or enter a prompt first.');
+            return;
+        }
+
+        const payload = {
+            ...ctx,
+            songSettings: {
+                bpm: this.chordModel.bpm,
+                timeSig: `${this.chordModel.beatsPerBar}/${this.chordModel.beatUnit}`,
+                style: this.chordModel.style,
+                humanize: this.chordModel.humanize,
+                chordRoll: this.chordModel.strumMs,
+                dynamicsCurve: this.chordModel.dynamicsCurve,
+            },
+        };
+
+        this.chordView.showAiError('');
+        this.chordView.setAiLoading(true);
+        try {
+            const res = await fetch('/api/ai-arrange', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.error || `AI Arranger error (${res.status})`);
+            }
+            this.chordView.showAiPreview(data);
+        } catch (err) {
+            this.chordView.showAiError(err.message || 'Unable to reach AI Arranger.');
+        } finally {
+            this.chordView.setAiLoading(false);
+        }
+    }
+
+    #handleAiArrangeApply() {
+        const suggestion = this.chordView.aiCurrentSuggestion;
+        if (!suggestion || !suggestion.updatedNotation) return;
+
+        this.aiUndoSnapshot = {
+            progressionText: this.chordModel.progressionText,
+            humanize: this.chordModel.humanize,
+            strumMs: this.chordModel.strumMs,
+            dynamicsCurve: this.chordModel.dynamicsCurve,
+        };
+
+        const partial = { progressionText: suggestion.updatedNotation };
+        if (this.chordView.aiApplySettingsCheck?.checked && suggestion.recommendedSettings) {
+            const rec = suggestion.recommendedSettings;
+            if (typeof rec.humanizePercent === 'number') partial.humanize = rec.humanizePercent;
+            if (typeof rec.chordRollMs === 'number') partial.strumMs = rec.chordRollMs;
+            if (rec.dynamicsCurve) partial.dynamicsCurve = rec.dynamicsCurve;
+        }
+
+        if (this.scheduler.isPlaying) this.scheduler.stop();
+        this.chordModel.updateSettings(partial);
+        this.chordView.syncFromModel(this.chordModel);
+        this.chordView.setAiRevertEnabled(true);
+        this.surfaceView.showToast('AI arrangement applied', { variant: 'success', durationMs: 2200 });
+    }
+
+    #handleAiArrangeRevert() {
+        if (!this.aiUndoSnapshot) return;
+        if (this.scheduler.isPlaying) this.scheduler.stop();
+        this.chordModel.updateSettings(this.aiUndoSnapshot);
+        this.chordView.syncFromModel(this.chordModel);
+        this.aiUndoSnapshot = null;
+        this.chordView.setAiRevertEnabled(false);
+        this.surfaceView.showToast('Reverted to previous arrangement', { variant: 'info', durationMs: 2200 });
+    }
+
     #triggerMidiPanic() {
         if (this.scheduler.isPlaying) {
             this.scheduler.stop();
@@ -640,6 +690,10 @@ export class MidiClientController {
         this.previewSynth.allNotesOff();
 
         this.transport.send({ type: 'panic', allChannels: true });
+        this.surfaceView.showToast('MIDI Panic sent — all notes silenced', {
+            variant: 'danger',
+            durationMs: 2200,
+        });
 
         if (this.surfaceView.panicBtn) {
             this.surfaceView.panicBtn.classList.add('flashing');
@@ -680,6 +734,19 @@ export class MidiClientController {
     }
 
     #handleIncomingMidi(msg) {
+        if (msg.type === 'mcu_state') {
+            this.mcuView?.applyFullState(msg);
+            return;
+        }
+        if (msg.type === 'mcu_strip_update') {
+            this.mcuView?.updateStrip(msg.strip);
+            return;
+        }
+        if (msg.type === 'mcu_leds') {
+            this.mcuView?.updateLeds(msg.leds);
+            return;
+        }
+
         if (msg.type === 'daw_bpm') {
             if (this.dawSyncEnabled && typeof msg.bpm === 'number') {
                 const rounded = Math.round(msg.bpm);
@@ -762,7 +829,7 @@ export class MidiClientController {
     }
 
     #applyIncomingPitch(msg) {
-        if (msg.channel !== this.model.midiChannel || this.activePitchPointer !== null) return;
+        if (msg.channel !== this.model.midiChannel || this.surfaceView.isAnyPitchDragging()) return;
         this.model.pitchBendValue = msg.value;
         this.surfaceView.updatePitchBend(msg.value);
     }
@@ -776,7 +843,7 @@ export class MidiClientController {
             this.surfaceView.setSustainState(isOn);
         }
 
-        if (msg.cc === this.model.map.mod.cc && this.activeModPointer === null) {
+        if (msg.cc === this.model.map.mod.cc && !this.surfaceView.isAnyModDragging()) {
             this.model.modWheelValue = msg.value;
             this.surfaceView.updateModWheel(msg.value);
         }

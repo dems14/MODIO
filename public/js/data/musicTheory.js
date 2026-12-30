@@ -47,6 +47,8 @@ export const CHORD_FORMULAS = Object.freeze({
     sus4: [0, 5, 7],
     sus: [0, 5, 7],
     '5': [0, 7],
+    pow: [0, 7],
+    power: [0, 7],
     '6': [0, 4, 7, 9],
     m6: [0, 3, 7, 9],
     '7': [0, 4, 7, 10],
