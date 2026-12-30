@@ -95,7 +95,11 @@ export class GrandStaffRenderer {
                         GrandStaffRenderer.#renderWrittenEvents({ chord, xStart, barWidth, rowY })
                     );
                 } else {
-                    if (chord.articulation === 'arp_up' || chord.articulation === 'arp_down') {
+                    if (chord.flourish) {
+                        parts.push(
+                            GrandStaffRenderer.#renderFlourishMarker({ chord, xCenter, rowY })
+                        );
+                    } else if (chord.articulation === 'arp_up' || chord.articulation === 'arp_down') {
                         parts.push(
                             GrandStaffRenderer.#renderArpeggioWave({ chord, xCenter, rowY })
                         );
@@ -104,7 +108,17 @@ export class GrandStaffRenderer {
                     parts.push(
                         GrandStaffRenderer.#renderChordStack({ chord, xCenter, rowY })
                     );
+
+                    if (Array.isArray(chord.graceNotes) && chord.graceNotes.length) {
+                        parts.push(
+                            GrandStaffRenderer.#renderGraceNotes({ graceNotes: chord.graceNotes, xCenter, rowY })
+                        );
+                    }
                 }
+
+                parts.push(
+                    GrandStaffRenderer.#renderExpressionMarks({ chord, xCenter, rowY })
+                );
             }
 
             parts.push('</g>');
@@ -254,27 +268,106 @@ export class GrandStaffRenderer {
     }
 
     static #renderArpeggioWave({ chord, xCenter, rowY }) {
-        const ys = chord.notes.map(
+        return GrandStaffRenderer.#renderWave({
+            notes: chord.notes,
+            x: xCenter - 14,
+            rowY,
+            isDown: chord.articulation === 'arp_down',
+            color: '#fbbf24',
+        });
+    }
+
+    static #renderWave({ notes, x, rowY, isDown, color }) {
+        const ys = notes.map(
             (m) => rowY + GrandStaffRenderer.#stepToLocalY(GrandStaffRenderer.#midiToStaffPos(m).diatonicStep)
         );
         const topY = Math.min(...ys) - 4;
         const botY = Math.max(...ys) + 4;
-        const waveX = xCenter - 14;
 
-        let wavePath = `M ${waveX} ${topY}`;
+        let wavePath = `M ${x} ${topY}`;
         for (let y = topY; y < botY; y += 4) {
             const nextY = Math.min(botY, y + 4);
-            const ctrlX = ((y - topY) / 4) % 2 === 0 ? waveX - 2.5 : waveX + 2.5;
-            wavePath += ` Q ${ctrlX} ${(y + nextY) / 2}, ${waveX} ${nextY}`;
+            const ctrlX = ((y - topY) / 4) % 2 === 0 ? x - 2.5 : x + 2.5;
+            wavePath += ` Q ${ctrlX} ${(y + nextY) / 2}, ${x} ${nextY}`;
         }
 
-        const arrowY = chord.articulation === 'arp_down' ? botY + 6 : topY - 2;
-        const arrowChar = chord.articulation === 'arp_down' ? '▼' : '▲';
+        const arrowY = isDown ? botY + 6 : topY - 2;
+        const arrowChar = isDown ? '▼' : '▲';
 
         return [
-            `<path d="${wavePath}" fill="none" stroke="#fbbf24" stroke-width="1.5" />`,
-            `<text x="${waveX - 3.5}" y="${arrowY}" fill="#fbbf24" font-size="7">${arrowChar}</text>`,
+            `<path d="${wavePath}" fill="none" stroke="${color}" stroke-width="1.5" />`,
+            `<text x="${x - 3.5}" y="${arrowY}" fill="${color}" font-size="7">${arrowChar}</text>`,
         ].join('');
+    }
+
+    static #renderFlourishMarker({ chord, xCenter, rowY }) {
+        const isDown = chord.flourish === 'down' || chord.flourish === 'cascade';
+        const labels = { up: 'arp ↑', down: 'arp ↓', cascade: 'cascade', flourish: 'flourish' };
+        const color = '#22d3ee';
+        return [
+            GrandStaffRenderer.#renderWave({ notes: chord.notes, x: xCenter - 16, rowY, isDown, color }),
+            GrandStaffRenderer.#renderWave({ notes: chord.notes, x: xCenter - 11, rowY, isDown, color }),
+            `<text x="${xCenter}" y="${rowY + 32}" text-anchor="middle" fill="${color}" font-size="7.5" font-style="italic" font-weight="700">${labels[chord.flourish] || 'arp'}</text>`,
+        ].join('');
+    }
+
+    static #renderGraceNotes({ graceNotes, xCenter, rowY }) {
+        const svg = [];
+        const count = graceNotes.length;
+        graceNotes.forEach((midi, i) => {
+            const { diatonicStep, isSharp } = GrandStaffRenderer.#midiToStaffPos(midi);
+            const y = rowY + GrandStaffRenderer.#stepToLocalY(diatonicStep);
+            const noteX = xCenter - 24 - (count - 1 - i) * 8;
+
+            svg.push(GrandStaffRenderer.#renderLedgerLines(diatonicStep, noteX, rowY));
+            if (isSharp) {
+                svg.push(`<text x="${noteX - 8}" y="${y + 3}" fill="#fbbf24" font-size="7.5" font-weight="700">♯</text>`);
+            }
+            svg.push(
+                `<ellipse class="pentagram-note-fill" cx="${noteX}" cy="${y}" rx="3" ry="2.2" transform="rotate(-18 ${noteX} ${y})" />`,
+                `<line class="pentagram-stem" x1="${noteX + 2.6}" y1="${y}" x2="${noteX + 2.6}" y2="${y - 12}" stroke-width="0.9" />`,
+                `<line class="pentagram-stem" x1="${noteX - 1.5}" y1="${y - 4}" x2="${noteX + 6}" y2="${y - 10}" stroke-width="0.9" />`
+            );
+        });
+        return svg.join('');
+    }
+
+    static #renderExpressionMarks({ chord, xCenter, rowY }) {
+        if (!Array.isArray(chord.notes) || !chord.notes.length) return '';
+        const svg = [];
+        const ys = chord.notes.map(
+            (m) => rowY + GrandStaffRenderer.#stepToLocalY(GrandStaffRenderer.#midiToStaffPos(m).diatonicStep)
+        );
+        const topY = Math.min(...ys);
+        let markY = topY - 8;
+
+        if (chord.gate === 'staccato') {
+            svg.push(`<circle cx="${xCenter}" cy="${markY}" r="1.6" fill="#fbbf24" />`);
+            markY -= 6;
+        } else if (chord.gate === 'legato') {
+            svg.push(`<line x1="${xCenter - 5}" y1="${markY}" x2="${xCenter + 5}" y2="${markY}" stroke="#fbbf24" stroke-width="1.6" stroke-linecap="round" />`);
+            markY -= 6;
+        }
+
+        if (chord.isAccent) {
+            svg.push(`<text x="${xCenter}" y="${markY}" text-anchor="middle" fill="#fbbf24" font-size="10" font-weight="800">&gt;</text>`);
+        }
+
+        if (chord.velocityTag) {
+            const safeTag = GrandStaffRenderer.#escapeText(chord.velocityTag);
+            svg.push(
+                `<text x="${xCenter - 10}" y="${rowY + 152}" text-anchor="middle" fill="#fbbf24" font-size="10" font-weight="800" font-style="italic" font-family="serif">${safeTag}</text>`
+            );
+        }
+
+        if (chord.romanLabel) {
+            const safeRoman = GrandStaffRenderer.#escapeText(chord.romanLabel);
+            svg.push(
+                `<text x="${xCenter + 12}" y="${rowY + 152}" text-anchor="middle" fill="#a1a1aa" font-size="9" font-weight="800" font-family="serif">${safeRoman}</text>`
+            );
+        }
+
+        return svg.join('');
     }
 
     static #renderChordStack({ chord, xCenter, rowY }) {

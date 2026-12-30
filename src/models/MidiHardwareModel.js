@@ -204,6 +204,12 @@ class MidiHardwareModel extends EventEmitter {
             this.clockTimestamps = [];
             this.emit('daw:transport', { type: 'daw_transport', action: 'stop' });
         });
+
+        this.midiIn.on('sysex', (msg) => {
+            if (Array.isArray(msg?.bytes)) {
+                this.emit('daw:sysex', msg.bytes);
+            }
+        });
     }
 
     handleIncomingClockPulse(nowMs) {
@@ -265,6 +271,12 @@ class MidiHardwareModel extends EventEmitter {
 
             case 'panic':
                 this.sendAllNotesOff(payload.allChannels ? null : channel);
+                break;
+
+            case 'sysex':
+                if (Array.isArray(payload.bytes) && payload.bytes.length >= 2) {
+                    this.midiOut.send('sysex', payload.bytes);
+                }
                 break;
 
             default:

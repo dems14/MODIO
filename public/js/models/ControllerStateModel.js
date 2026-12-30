@@ -3,7 +3,7 @@ const BANKS_STORAGE_KEY = 'wifi_midi_banks_v1';
 const CHANNEL_STORAGE_KEY = 'wifi_midi_selected_channel_v1';
 const TAB_STORAGE_KEY = 'wifi_midi_active_tab_v1';
 const PAD_VEL_STORAGE_KEY = 'wifi_midi_pad_vel_mode_v1';
-const VALID_TABS = Object.freeze(['all', 'controls', 'pads', 'chords']);
+const VALID_TABS = Object.freeze(['controls', 'pads', 'chords', 'mcu']);
 const VALID_REPEAT_RATES = Object.freeze(['off', '1/8', '1/16', '1/16T', '1/32']);
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -124,7 +124,7 @@ export class ControllerStateModel {
 
     #loadTabFromStorage() {
         const saved = localStorage.getItem(TAB_STORAGE_KEY);
-        return VALID_TABS.includes(saved) ? saved : 'all';
+        return VALID_TABS.includes(saved) ? saved : 'controls';
     }
 
     #loadPadVelocityMode() {

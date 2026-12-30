@@ -1,6 +1,7 @@
 'use strict';
 
 const WebSocket = require('ws');
+const McuProtocolService = require('../services/McuProtocolService');
 
 class SocketBridgeController {
     constructor(wss, midiModel, { pin = null } = {}) {
@@ -9,22 +10,35 @@ class SocketBridgeController {
         this.pin = pin ? String(pin).trim() : null;
         this.ccState = new Map();
         this.pitchState = new Map();
+        this.mcuService = new McuProtocolService(midiModel);
     }
 
     initialize() {
         this.wss.on('connection', (ws, req) => this.#handleClientConnection(ws, req));
         this.midiModel.on('daw:cc', (message) => {
+            this.mcuService.handleIncomingCc(message);
             this.#recordCc(message);
             this.#broadcastToClients(message);
         });
-        this.midiModel.on('daw:note', (message) => this.#broadcastToClients(message));
+        this.midiModel.on('daw:note', (message) => {
+            this.mcuService.handleIncomingNote(message);
+            this.#broadcastToClients(message);
+        });
         this.midiModel.on('daw:pitch', (message) => {
+            this.mcuService.handleIncomingPitch(message);
             this.#recordPitch(message);
             this.#broadcastToClients(message);
+        });
+        this.midiModel.on('daw:sysex', (bytes) => {
+            this.mcuService.handleIncomingSysex(bytes);
         });
         this.midiModel.on('daw:clock_bpm', (message) => this.#broadcastToClients(message));
         this.midiModel.on('daw:transport', (message) => this.#broadcastToClients(message));
         this.midiModel.on('midi:status', (status) => this.#broadcastToClients(status));
+
+        this.mcuService.on('mcu:state', (state) => this.#broadcastToClients(state));
+        this.mcuService.on('mcu:strip_update', (update) => this.#broadcastToClients(update));
+        this.mcuService.on('mcu:leds', (leds) => this.#broadcastToClients(leds));
     }
 
     #isAuthorized(req) {
@@ -56,6 +70,7 @@ class SocketBridgeController {
 
         if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify(this.#buildStateSnapshot()));
+            ws.send(JSON.stringify(this.mcuService.getStateSnapshot()));
         }
 
         ws.on('message', (rawBuffer) => {
@@ -110,6 +125,17 @@ class SocketBridgeController {
         if (payload.type === 'select_ports') {
             if (typeof this.midiModel.selectPorts === 'function') {
                 this.midiModel.selectPorts(payload.outPort, payload.inPort);
+            }
+            return;
+        }
+
+        if (payload.type && payload.type.startsWith('mcu_')) {
+            if (this.mcuService.handleClientAction(payload) && payload.type === 'mcu_fader') {
+                const idx = Math.max(0, Math.min(7, Math.round(Number(payload.strip) || 0)));
+                this.#broadcastToOthers(ws, {
+                    type: 'mcu_strip_update',
+                    strip: { ...this.mcuService.strips[idx] },
+                });
             }
             return;
         }

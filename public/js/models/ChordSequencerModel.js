@@ -1,17 +1,19 @@
 import { GENRE_STYLES } from '../data/genreStyles.js';
 import { SheetParserService } from '../services/SheetParserService.js';
 import { MusicXmlService } from '../services/MusicXmlService.js';
-import { PerformanceEngine } from '../services/PerformanceEngine.js';
+import { PerformanceEngine, DYNAMICS_CURVE_OPTIONS } from '../services/PerformanceEngine.js';
+
+const VALID_DYNAMICS = DYNAMICS_CURVE_OPTIONS.map((o) => o.value);
 
 export { GENRE_STYLES };
 
 const CHORD_STORAGE_KEY = 'wifi_midi_chord_sequencer_v3';
 
-const DEFAULT_SHEET = `[Intro - Arpeggio & Glissando]
-| ~[C3G3B3E4] | ~v[A2E3G3C4] | C4~>G5 | G13 |
+const DEFAULT_SHEET = `[Intro - Roll & Flourish]
+| ~[C3G3B3E4]@mp | ~v[A2E3G3C4] | C4~>G5 | ~~G13@f |
 
-[Verse]
-|: Cmaj9 | Am7 | Dm9 | G13 :| x2`;
+[Verse - Gospel 2-5-1]
+|: 2-5-1(C) | (B4)C5>@ff E5 G5. C5_ :| x2`;
 
 const DEFAULT_CONFIG = Object.freeze({
     progressionText: DEFAULT_SHEET,
@@ -23,6 +25,8 @@ const DEFAULT_CONFIG = Object.freeze({
     velocity: 96,
     style: 'cory_henry',
     humanize: 70,
+    strumMs: 18,
+    dynamicsCurve: 'natural',
     loop: true,
 });
 
@@ -38,6 +42,8 @@ export class ChordSequencerModel {
         this.velocity = saved.velocity;
         this.style = saved.style in GENRE_STYLES ? saved.style : 'cory_henry';
         this.humanize = saved.humanize;
+        this.strumMs = Math.max(0, Math.min(60, Number(saved.strumMs) || 0));
+        this.dynamicsCurve = VALID_DYNAMICS.includes(saved.dynamicsCurve) ? saved.dynamicsCurve : 'natural';
         this.loop = saved.loop;
 
         this.isPlaying = false;
@@ -54,6 +60,7 @@ export class ChordSequencerModel {
             octave,
             barsPerChord: this.barsPerChord,
             beatsPerBar: this.beatsPerBar,
+            style: this.style,
         });
     }
 
@@ -91,6 +98,10 @@ export class ChordSequencerModel {
         if (partial.barsPerChord !== undefined) this.barsPerChord = Math.max(0.25, Math.min(8, Number(partial.barsPerChord) || 1));
         if (partial.style !== undefined && partial.style in GENRE_STYLES) this.style = partial.style;
         if (partial.humanize !== undefined) this.humanize = Math.max(0, Math.min(100, Number(partial.humanize) || 0));
+        if (partial.strumMs !== undefined) this.strumMs = Math.max(0, Math.min(60, Number(partial.strumMs) || 0));
+        if (partial.dynamicsCurve !== undefined && VALID_DYNAMICS.includes(partial.dynamicsCurve)) {
+            this.dynamicsCurve = partial.dynamicsCurve;
+        }
         if (partial.loop !== undefined) this.loop = Boolean(partial.loop);
 
         const hasImportedTimeline = this.parsedChords.some((c) => Array.isArray(c.writtenEvents));
@@ -116,12 +127,18 @@ export class ChordSequencerModel {
     }
 
     buildStepEvents(chord, stepDurationMs, barIndex = 0, nextChord = null) {
+        const effectiveBpm = chord?.bpmOverride || this.bpm;
+        const beatMs = (60000 / effectiveBpm) * (4 / this.beatUnit);
         return PerformanceEngine.buildStepEvents(chord, stepDurationMs, {
             barIndex,
             nextChord,
             style: this.style,
             humanize: this.humanize,
             velocity: this.velocity,
+            strumMs: this.strumMs,
+            dynamicsCurve: this.dynamicsCurve,
+            beatsPerBar: this.beatsPerBar,
+            beatMs,
         });
     }
 
@@ -147,6 +164,8 @@ export class ChordSequencerModel {
                 velocity: this.velocity,
                 style: this.style,
                 humanize: this.humanize,
+                strumMs: this.strumMs,
+                dynamicsCurve: this.dynamicsCurve,
                 loop: this.loop,
             })
         );

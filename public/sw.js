@@ -1,11 +1,13 @@
-const CACHE_NAME = 'modio-static-v1';
+const CACHE_NAME = 'modio-static-v2';
 const STATIC_ASSETS = [
     './',
     './index.html',
     './manifest.json',
+    './assets/favicon.svg',
     './css/styles.css',
     './css/base.css',
     './css/controls.css',
+    './css/mcu.css',
     './css/sequencer.css',
     './css/modal.css',
     './vendor/jszip.min.js',

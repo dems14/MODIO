@@ -51,7 +51,8 @@
     gap: 6px;
     padding: 10px 4px;
     overflow-x: auto;
-    touch-action: none;
+    touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
     scrollbar-color: #52525b var(--bg-dark);
 }
@@ -74,7 +75,6 @@
     border-radius: 6px;
     min-width: 0;
     overflow: hidden;
-    touch-action: none;
 }
 
 .knob-dial {
@@ -86,6 +86,7 @@
     position: relative;
     display: flex;
     justify-content: center;
+    touch-action: none;
 }
 
 .knob-indicator {
@@ -107,7 +108,8 @@
     min-height: 0;
     overflow-x: auto;
     overflow-y: hidden;
-    touch-action: none;
+    touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
     scrollbar-color: #52525b var(--bg-dark);
 }
@@ -196,7 +198,8 @@
     grid-template-columns: repeat(8, minmax(48px, 1fr));
     gap: 8px;
     overflow-x: auto;
-    touch-action: none;
+    touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
     scrollbar-color: #52525b var(--bg-dark);
 }
@@ -296,16 +299,32 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* Expression Panel (Pitch Bend, Mod Wheel, XY Pad) */
+/* Expression Panel & Reusable Pitch/Mod Wheels Component */
 .expression-panel {
     flex: 0 0 auto;
 }
 
 .expression-row {
     display: grid;
-    grid-template-columns: 56px 56px 1fr;
-    gap: 10px;
+    grid-template-columns: auto 1fr;
+    gap: 12px;
     align-items: stretch;
+}
+
+.pitch-mod-wheels {
+    --pitch-pct: 50%;
+    --pitch-fill-start: 50%;
+    --pitch-fill-size: 0%;
+    --mod-pct: 0%;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pitch-mod-wheels .pm-body {
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
 }
 
 .strip-unit {
@@ -313,6 +332,7 @@
     flex-direction: column;
     align-items: center;
     gap: 4px;
+    width: 56px;
 }
 
 .pitch-track,
@@ -341,8 +361,8 @@
     position: absolute;
     left: 0;
     right: 0;
-    bottom: 50%;
-    height: 0%;
+    bottom: var(--pitch-fill-start);
+    height: var(--pitch-fill-size);
     background: rgba(0, 229, 255, 0.45);
     pointer-events: none;
 }
@@ -352,7 +372,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    height: 0%;
+    height: var(--mod-pct);
     background: linear-gradient(to top, rgba(255, 61, 113, 0.25), rgba(255, 61, 113, 0.7));
     pointer-events: none;
 }
@@ -371,11 +391,199 @@
 }
 
 .pitch-thumb {
-    bottom: 50%;
+    bottom: var(--pitch-pct);
 }
 
 .mod-thumb {
-    bottom: 0%;
+    bottom: var(--mod-pct);
+}
+
+/* Docked Pitch/Mod Layout (Pads Tab) */
+.pads-dock-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+}
+
+.pads-main-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+}
+
+.pm-drawer-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 7px;
+    background: #17171c;
+    border: 1px solid #2e2e36;
+    color: var(--text-dim);
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.pm-drawer-chevron {
+    transition: transform 0.14s ease;
+}
+
+.pitch-mod-wheels.variant-docked.mobile-collapsed .pm-drawer-chevron {
+    transform: rotate(-90deg);
+}
+
+/* Mobile (< 768px): Pads on Top, Modifiers & Collapsible Pitch/Mod Drawer Below */
+@media (max-width: 767px) {
+    .pads-dock-layout .pads-main-col {
+        order: 1;
+    }
+
+    .pads-dock-layout .pitch-mod-dock-slot {
+        order: 2;
+    }
+
+    .pitch-mod-wheels.variant-docked {
+        background: #16161b;
+        border: 1px solid #2e2e36;
+        border-radius: 8px;
+        padding: 6px;
+    }
+
+    .pitch-mod-wheels.variant-docked.mobile-collapsed .pm-body {
+        display: none;
+    }
+
+    .pitch-mod-wheels.variant-docked .pm-body {
+        flex-direction: column;
+        gap: 8px;
+        padding-top: 4px;
+    }
+
+    .pitch-mod-wheels.variant-docked .strip-unit {
+        flex-direction: row;
+        width: 100%;
+        gap: 8px;
+        align-items: center;
+    }
+
+    .pitch-mod-wheels.variant-docked .strip-unit .cc-sub {
+        order: 1;
+        min-width: 58px;
+        text-align: left;
+    }
+
+    .pitch-mod-wheels.variant-docked .strip-unit .pitch-track,
+    .pitch-mod-wheels.variant-docked .strip-unit .mod-track {
+        order: 2;
+        flex: 1;
+        width: auto;
+        height: 30px;
+    }
+
+    .pitch-mod-wheels.variant-docked .strip-unit .val-mini {
+        order: 3;
+        min-width: 34px;
+        text-align: right;
+    }
+
+    .pitch-mod-wheels.variant-docked .pitch-center-line {
+        top: 0;
+        bottom: 0;
+        left: 50%;
+        right: auto;
+        width: 1px;
+        height: auto;
+    }
+
+    .pitch-mod-wheels.variant-docked .pitch-fill {
+        top: 0;
+        bottom: 0;
+        left: var(--pitch-fill-start);
+        width: var(--pitch-fill-size);
+        height: auto;
+    }
+
+    .pitch-mod-wheels.variant-docked .mod-fill {
+        top: 0;
+        bottom: 0;
+        left: 0;
+        right: auto;
+        width: var(--mod-pct);
+        height: auto;
+        background: linear-gradient(to right, rgba(255, 61, 113, 0.25), rgba(255, 61, 113, 0.7));
+    }
+
+    .pitch-mod-wheels.variant-docked .pitch-thumb {
+        top: 2px;
+        bottom: 2px;
+        left: var(--pitch-pct);
+        right: auto;
+        width: 14px;
+        height: auto;
+        transform: translateX(-50%);
+    }
+
+    .pitch-mod-wheels.variant-docked .mod-thumb {
+        top: 2px;
+        bottom: 2px;
+        left: var(--mod-pct);
+        right: auto;
+        width: 14px;
+        height: auto;
+        transform: translateX(-50%);
+    }
+}
+
+/* Desktop (>= 768px): Vertical Left-Side Hardware Dock */
+@media (min-width: 768px) {
+    .pads-dock-layout {
+        flex-direction: row;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .pitch-mod-dock-slot {
+        flex: 0 0 auto;
+        display: flex;
+    }
+
+    .pitch-mod-wheels.variant-docked {
+        background: #16161b;
+        border: 1px solid #2e2e36;
+        border-radius: 8px;
+        padding: 10px 8px;
+        justify-content: center;
+    }
+
+    .pitch-mod-wheels.variant-docked .pm-drawer-toggle {
+        display: none;
+    }
+
+    .pitch-mod-wheels.variant-docked .pm-body {
+        display: flex;
+        flex: 1;
+        align-items: stretch;
+    }
+
+    .pitch-mod-wheels.variant-docked .strip-unit {
+        height: 100%;
+        width: 48px;
+    }
+
+    .pitch-mod-wheels.variant-docked .pitch-track,
+    .pitch-mod-wheels.variant-docked .mod-track {
+        flex: 1;
+        height: auto;
+        min-height: 150px;
+    }
 }
 
 .xy-unit {
@@ -478,12 +686,13 @@ body.edit-mode .xy-axis-btn {
 .pads-section {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
     background: var(--panel-bg);
-    padding: 10px;
+    padding: 12px;
     border-radius: 8px;
     border: 1px solid #2e2e36;
     min-height: 300px;
+    touch-action: pan-y;
 }
 
 .pads-toolbar {
@@ -491,7 +700,12 @@ body.edit-mode .xy-axis-btn {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    padding-top: 4px;
+}
+
+#padVelModeBtn {
+    min-height: 40px;
 }
 
 #padVelModeBtn.active {
@@ -503,9 +717,11 @@ body.edit-mode .xy-axis-btn {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     grid-template-rows: repeat(4, minmax(64px, 1fr));
-    gap: 8px;
+    gap: 12px;
+    padding: 2px;
     flex: 1;
     min-height: 260px;
+    touch-action: pan-y;
 }
 
 .pad {

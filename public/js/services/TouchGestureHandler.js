@@ -23,7 +23,7 @@ export class TouchGestureHandler {
 
                     // Preserve true multi-touch on pads and simultaneous fader/knob/switch performance
                     const isPadTouch = Boolean(t0El?.closest('.pad') || t1El?.closest('.pad'));
-                    const controlSelector = '.pad, .fader-track, .knob-dial, .switch-btn, .pitch-track, .mod-track, .xy-pad';
+                    const controlSelector = '.pad, .fader-track, .knob-dial, .switch-btn, .pitch-track, .mod-track, .xy-pad, .mcu-fader-track, .mcu-vpot-dial';
                     const bothOnControls = Boolean(
                         t0El?.closest(controlSelector) && t1El?.closest(controlSelector)
                     );
@@ -40,8 +40,8 @@ export class TouchGestureHandler {
                     this.lastMidY = mid.y;
 
                     const targetEl = e.target instanceof Element ? e.target : null;
-                    this.horizontalTarget = targetEl?.closest('.faders-row, .knobs-row, .switches-row, .chord-cards-strip') || null;
-                    this.verticalTarget = targetEl?.closest('.pentagram-strip, .chord-cards-strip') || null;
+                    this.horizontalTarget = targetEl?.closest('.faders-row, .knobs-row, .switches-row, .mcu-strips-row, .chord-cards-strip') || null;
+                    this.verticalTarget = targetEl?.closest('.pentagram-strip, .chord-cards-strip, .workspace-scroll-shell') || null;
                 }
             },
             { passive: true }

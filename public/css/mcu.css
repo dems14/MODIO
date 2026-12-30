@@ -1,0 +1,256 @@
+/* Mackie Control Universal (MCU) DAW Mixer & Plugin Console */
+.mcu-panel {
+    background: var(--panel-bg);
+    border: 1px solid #2e2e36;
+    border-radius: 8px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+    min-height: 0;
+}
+
+.mcu-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #2e2e36;
+}
+
+.mcu-btn-group {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.mcu-group-label {
+    font-size: 0.65rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-dim);
+    margin-right: 2px;
+}
+
+.mcu-btn {
+    background: #27272a;
+    color: var(--text-main);
+    border: 1px solid #3f3f46;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    min-width: 38px;
+    touch-action: manipulation;
+}
+
+.mcu-btn.active {
+    background: rgba(0, 229, 255, 0.2);
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: 0 0 10px rgba(0, 229, 255, 0.3);
+}
+
+.mcu-btn.mcu-play.active {
+    background: rgba(34, 197, 94, 0.22);
+    border-color: #22c55e;
+    color: #4ade80;
+}
+
+.mcu-btn.mcu-rec.active {
+    background: rgba(239, 68, 68, 0.25);
+    border-color: #ef4444;
+    color: #fca5a5;
+}
+
+.mcu-hint {
+    font-size: 0.7rem;
+    color: var(--text-dim);
+    margin: 0;
+}
+
+.mcu-strips-row {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(84px, 1fr));
+    gap: 8px;
+    flex: 1;
+    min-height: 300px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 4px;
+    touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: #52525b var(--bg-dark);
+}
+
+.mcu-strip {
+    background: #16161b;
+    border: 1px solid #2e2e36;
+    border-radius: 8px;
+    padding: 7px 5px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.mcu-strip.selected {
+    border-color: rgba(0, 229, 255, 0.65);
+    box-shadow: inset 0 0 12px rgba(0, 229, 255, 0.12);
+}
+
+.mcu-lcd {
+    width: 100%;
+    background: #0b1418;
+    border: 1px solid #1f3942;
+    border-radius: 5px;
+    padding: 4px 3px;
+    text-align: center;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    min-height: 34px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+}
+
+.mcu-lcd-name {
+    font-size: 0.7rem;
+    font-weight: 800;
+    color: var(--accent);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.mcu-lcd-val {
+    font-size: 0.62rem;
+    color: #94a3b8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-height: 0.85em;
+}
+
+.mcu-vpot-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+}
+
+.mcu-vpot-dial {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 30% 30%, #3f3f46, #18181b);
+    border: 2px solid #52525b;
+    position: relative;
+    display: flex;
+    justify-content: center;
+    touch-action: none;
+}
+
+.mcu-vpot-indicator {
+    width: 3px;
+    height: 13px;
+    background: var(--accent);
+    border-radius: 2px;
+    transform-origin: 50% 18px;
+    transform: rotate(0deg);
+}
+
+.mcu-vpot-push {
+    background: #222228;
+    border: 1px solid #3f3f46;
+    color: var(--text-dim);
+    font-size: 0.58rem;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    touch-action: manipulation;
+}
+
+.mcu-strip-btns {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px;
+    width: 100%;
+}
+
+.mcu-mini-btn {
+    background: #27272a;
+    border: 1px solid #3f3f46;
+    color: var(--text-dim);
+    font-size: 0.62rem;
+    font-weight: 800;
+    padding: 4px 2px;
+    border-radius: 4px;
+    touch-action: manipulation;
+}
+
+.mcu-mini-btn.sel.active {
+    background: rgba(0, 229, 255, 0.22);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.mcu-mini-btn.mute.active {
+    background: rgba(245, 158, 11, 0.24);
+    border-color: #f59e0b;
+    color: #fbbf24;
+}
+
+.mcu-mini-btn.solo.active {
+    background: rgba(59, 130, 246, 0.25);
+    border-color: #3b82f6;
+    color: #93c5fd;
+}
+
+.mcu-mini-btn.rec.active {
+    background: rgba(239, 68, 68, 0.26);
+    border-color: #ef4444;
+    color: #fca5a5;
+}
+
+.mcu-fader-track {
+    width: 32px;
+    flex: 1;
+    min-height: 120px;
+    background: var(--track-bg);
+    border: 1px solid #3f3f46;
+    border-radius: 6px;
+    position: relative;
+    overflow: hidden;
+    touch-action: none;
+}
+
+.mcu-fader-fill {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 0%;
+    background: linear-gradient(to top, rgba(0, 229, 255, 0.25), rgba(0, 229, 255, 0.72));
+    pointer-events: none;
+}
+
+.mcu-fader-cap {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    height: 18px;
+    bottom: 0%;
+    background: #e4e4e7;
+    border-radius: 3px;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.65);
+    pointer-events: none;
+    transform: translateY(50%);
+}
